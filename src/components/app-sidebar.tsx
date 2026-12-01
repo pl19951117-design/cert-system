@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   ArrowLeftRight, ChartNoAxesCombined, ChevronLeft, ClipboardList,
-  Database, Scale, ClipboardCheck, GraduationCap, History, KeyRound, LogOut,
+  FolderOpen, Database, Scale, ClipboardCheck, GraduationCap, History, KeyRound, LogOut,
   Search, Settings2, ShieldCheck, TriangleAlert, Trash2, UsersRound,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -25,6 +25,7 @@ const NAV = [
   { href: '/safety-inspections', label: '安全检查', icon: ClipboardCheck },
   { href: '/legal-cases', label: '法务案件', icon: Scale },
   { href: '/exams', label: '考试报名', icon: ClipboardList },
+  { href: '/shared-files', label: '文件共享', icon: FolderOpen },
   { href: '/logs', label: '变动流水', icon: History },
   { href: '/recycle', label: '回收站', icon: Trash2 },
 ]

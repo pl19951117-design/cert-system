@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { ChevronDown, Download, FileDown, FileUp, Plus, RefreshCw, Users } from 'lucide-react'
+import { RosterExport } from './_components/RosterExport'
 import { ActionMenu } from '@/components/action-menu'
 import { toast } from '@/components/toast'
 import { apiFetch } from '@/lib/api'
@@ -320,6 +321,7 @@ export default function PersonnelPage() {
     }
   }
 
+  const [showRoster, setShowRoster] = useState(false)
   const exportExcel = () => exportPersonnelExcel(flatRows, maps)
 
   /** 一键把同建制、同负责人的人员重排到一起 */
@@ -427,8 +429,10 @@ export default function PersonnelPage() {
           <ActionMenu label="数据工具" initiallyOpen={typeof window !== 'undefined' && window.location.hash === '#personnel-import'}>
             <button onClick={downloadImportTemplate}><FileDown size={16} aria-hidden="true" />下载模板</button>
             <button onClick={() => fileRef.current?.click()}><FileUp size={16} aria-hidden="true" />导入数据</button>
-            <button onClick={exportExcel} disabled={loading || loadError || flatRows.length === 0}><Download size={16} aria-hidden="true" />导出数据</button>
+            <button onClick={() => setShowRoster(true)}><Download size={16} aria-hidden="true" />导出数据（三类人员名单）</button>
+            <button onClick={exportExcel} disabled={loading || loadError || flatRows.length === 0}><Download size={16} aria-hidden="true" />导出当前筛选明细</button>
           </ActionMenu>
+          {showRoster && <RosterExport onClose={() => setShowRoster(false)} />}
           <input ref={fileRef} id="personnel-import" type="file" accept=".xlsx,.xls" onChange={handleImport} className="hidden" />
           <button onClick={() => setShowBulk(true)} className="btn-secondary !py-2 !px-3 !text-xs">
             批量更新社保

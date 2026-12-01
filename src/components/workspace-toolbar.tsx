@@ -8,7 +8,7 @@ import { OPEN_PALETTE_EVENT } from '@/components/command-palette'
 const TITLES: Record<string, string> = {
   '/': '总览看板', '/personnel': '人员证件管理', '/alerts': '到期预警',
   '/education': '继续教育', '/transfers': '转入转出登记', '/safety-inspections': '安全检查', '/legal-cases': '法务案件',
-  '/exams': '考试报名', '/logs': '变动流水', '/recycle': '回收站',
+  '/shared-files': '文件共享', '/exams': '考试报名', '/logs': '变动流水', '/recycle': '回收站',
   '/admin': '系统管理', '/backup': '数据备份', '/audit': '操作审计',
 }
 

@@ -97,4 +97,16 @@ export async function ensureSoftDeleteSchema(): Promise<void> {
   if (!(await hasColumn('LegalCase', 'businessCategory')))
     await prisma.$executeRawUnsafe(`ALTER TABLE "LegalCase" ADD COLUMN "businessCategory" TEXT`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "LegalCase_accountId_idx" ON "LegalCase"("accountId")`)
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "SharedFile" (
+  "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "accountId" TEXT NOT NULL REFERENCES "Account"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "ownerId" INTEGER NOT NULL,
+  "uploader" TEXT NOT NULL,
+  "name" TEXT NOT NULL,
+  "mime" TEXT NOT NULL,
+  "size" INTEGER NOT NULL,
+  "data" BLOB NOT NULL,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "SharedFile_accountId_id_idx" ON "SharedFile"("accountId","id")`)
 }

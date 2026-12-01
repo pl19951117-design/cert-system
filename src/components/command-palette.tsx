@@ -23,6 +23,7 @@ const COMMANDS: Cmd[] = [
   { label: '安全检查', hint: '页面', href: '/safety-inspections', keywords: 'aqjc 安全 检查 项目 整改' },
   { label: '法务案件', hint: '页面', href: '/legal-cases', keywords: 'fwaj 法务 案件 开庭' },
   { label: '考试报名',     hint: '页面', href: '/exams',      keywords: 'ksbm 考试' },
+  { label: '文件共享', hint: '页面', href: '/shared-files', keywords: 'wjgx 文件 上传 下载' },
   { label: '变动流水',     hint: '页面', href: '/logs',       keywords: 'bdls 流水 变动' },
   { label: '回收站',       hint: '页面', href: '/recycle',    keywords: 'hsz 删除 恢复' },
   { label: '系统管理',     hint: '页面', href: '/admin',      keywords: 'xtgl 账套 用户 设置' },

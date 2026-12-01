@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS "SharedFile" (
+  "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "accountId" TEXT NOT NULL REFERENCES "Account"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "ownerId" INTEGER NOT NULL,
+  "uploader" TEXT NOT NULL,
+  "name" TEXT NOT NULL,
+  "mime" TEXT NOT NULL,
+  "size" INTEGER NOT NULL,
+  "data" BLOB NOT NULL,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS "SharedFile_accountId_id_idx" ON "SharedFile"("accountId","id");

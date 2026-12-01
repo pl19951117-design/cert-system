@@ -29,6 +29,7 @@ model Account {
   createdAt   DateTime @default(now())
 
   members       AccountMember[]
+  sharedFiles SharedFile[]
   safetyInspections SafetyInspection[]
   legalCases LegalCase[]
   people        Person[]
@@ -283,4 +284,19 @@ model LegalCase {
   createdAt DateTime @default(now())
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
   @@index([accountId])
+}
+
+model SharedFile {
+  id Int @id @default(autoincrement())
+  accountId String
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  ownerId Int
+  uploader String
+  name String
+  mime String
+  size Int
+  data Bytes
+  createdAt DateTime @default(now())
+
+  @@index([accountId, id])
 }

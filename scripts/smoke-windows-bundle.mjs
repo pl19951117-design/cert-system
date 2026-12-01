@@ -50,6 +50,37 @@ try {
   cookie = login.headers.get('set-cookie')?.split(';')[0] || ''
   assert.ok(cookie.startsWith('cert-session='), 'Login session missing')
   await request('/api/admin/accounts', json({ id: 'smoke', displayName: 'Temporary test account' }))
+  const adminCookie = cookie
+  await request('/api/admin/users', json({ username: 'shared_viewer', displayName: '共享测试用户', password: 'fixture1234', role: 'viewer' }))
+  const viewer = await request('/api/auth/login', json({ username: 'shared_viewer', password: 'fixture1234' }))
+  cookie = viewer.headers.get('set-cookie').split(';')[0] + '; cert-account=smoke'
+  const sharedForm = new FormData()
+  sharedForm.set('file', new Blob(['shared contents']), 'original.txt')
+  const shared = await (await request('/api/shared-files', { method: 'POST', body: sharedForm })).json()
+  const sharedUrl = '/api/shared-files/' + shared.id
+  const ownerCookie = cookie
+  await request(sharedUrl, { ...json({ name: 'renamed.txt' }), method: 'PUT' })
+  sharedForm.set('file', new Blob(['new contents']), 'new.txt')
+  await request(sharedUrl, { method: 'PUT', body: sharedForm })
+  cookie = adminCookie + '; cert-account=smoke'
+  const metadata = (await (await request('/api/shared-files')).json()).find(f => f.id === shared.id)
+  assert.equal(metadata.uploader, '共享测试用户')
+  assert.equal(metadata.mine, false)
+  assert.equal(await (await request(sharedUrl + '?inline=1')).text(), 'new contents')
+  for (const method of ['PUT', 'DELETE']) {
+    const response = await fetch(base + sharedUrl, { method, headers: { Cookie: cookie } })
+    assert.equal(response.status, 404)
+  }
+  await request('/api/admin/accounts', json({ id: 'second' }))
+  cookie = adminCookie + '; cert-account=second'
+  assert.equal((await (await request('/api/shared-files')).json()).length, 0)
+  assert.equal((await fetch(base + sharedUrl, { headers: { Cookie: cookie } })).status, 404)
+  await request('/api/admin/accounts', json({ id: 'third' }))
+  const roster = await request('/api/personnel/roster', json(['smoke','second','third']))
+  assert.equal(Buffer.from(await roster.arrayBuffer()).subarray(0,2).toString(), 'PK')
+  cookie = ownerCookie
+  await request(sharedUrl, { method: 'DELETE' })
+  cookie = adminCookie + '; cert-account=smoke'
   const inspection = await (await request('/api/safety-inspections', json({ projectName: 'Attachment smoke test' }))).json()
   await request('/api/safety-inspections/import', json({ rows: [{ projectName: 'Imported safety', amount: '10000.00' }] }))
   await request('/api/legal-cases/import', json({ rows: [{ caseNo: 'Imported legal', party: '当事人甲', result: '未结案', businessCategory: '应诉', caseType: '合同纠纷', amount: '25.00' }] }))
