@@ -60,6 +60,15 @@ export default function PersonDetailPage() {
 function PersonDetail({ personId }: { personId: string }) {
   const router = useRouter()
 
+  const [canWrite, setCanWrite] = useState(false)
+  useEffect(() => {
+    let active = true
+    getJSON<{ role: string }>('/api/auth/me')
+      .then(({ role }) => { if (active) setCanWrite(role === 'editor' || role === 'super_admin') })
+      .catch(() => { /* 未确认权限时仅显示查阅、打印和下载操作 */ })
+    return () => { active = false }
+  }, [])
+
   const [person, setPerson] = useState<Person | null>(null)
   const [loading, setLoading] = useState(true)
   const [editingPerson, setEditingPerson] = useState(false)
@@ -243,18 +252,18 @@ function PersonDetail({ personId }: { personId: string }) {
 
   return (
     <div>
-      <input ref={fileInputRef} type="file" onChange={handleFileChange} className="hidden" />
+      {canWrite && <input ref={fileInputRef} type="file" onChange={handleFileChange} className="hidden" />}
       {/* 返回 + 页头 */}
       <div className="flex items-center gap-3 mb-6">
-        <button onClick={() => router.push('/personnel')} className="text-slate-400 hover:text-slate-600 transition-colors">
+        <button aria-label="返回人员证件管理" onClick={() => router.push('/personnel')} className="text-slate-400 hover:text-slate-600 transition-colors">
           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
           </svg>
         </button>
-        <div className="page-header !border-b-0 !pb-0 !mb-0 flex-1">
+        <div className="page-header !border-b-0 !pb-0 !mb-0 flex-1 min-w-0">
           <div className="page-header-bar" />
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">{person.name}</h1>
+          <div className="min-w-0 break-all">
+            <h1 className="!whitespace-normal">{person.name}</h1>
             <p className="text-xs text-slate-400 mt-0.5">{person.orgName || '未分配建制'} · {person.certificates.length} 张证件</p>
           </div>
         </div>
@@ -267,12 +276,12 @@ function PersonDetail({ personId }: { personId: string }) {
         <div className="xl:col-span-2 min-w-0">
           <div className="card-elevated overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">人员信息</span>
-              {!editingPerson && (
+              <span className="text-sm font-semibold text-slate-800">人员信息</span>
+              {canWrite && !editingPerson && (
                 <button onClick={startEditPerson} className="text-xs text-navy-600 hover:text-navy-800 font-medium">编辑</button>
               )}
             </div>
-            {editingPerson ? (
+            {canWrite && editingPerson ? (
               <form onSubmit={savePerson} className="p-5 space-y-3">
                 {PERSON_FIELDS.map(f => (
                   <div key={f.key}>
@@ -310,25 +319,25 @@ function PersonDetail({ personId }: { personId: string }) {
         <div className="xl:col-span-3 min-w-0">
           <div className="card-elevated overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">证件列表</span>
-              <button
+              <span className="text-sm font-semibold text-slate-800">证件列表</span>
+              {canWrite && <button
                 onClick={() => { setShowAddCert(true); setCertForm({}) }}
                 className="text-xs text-navy-600 hover:text-navy-800 font-medium"
               >
                 + 添加证件
-              </button>
+              </button>}
             </div>
 
             {person.certificates.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-400">暂无证件，点击右上角添加</div>
+              <div className="p-8 text-center text-sm text-slate-400">{canWrite ? '暂无证件，点击右上角添加' : '暂无证件'}</div>
             ) : (
               <div className="divide-y divide-slate-100">
                 {person.certificates.map(c => {
                   const { status: st, days } = certExpiry(c.expiryDate)
                   return (
                     <div key={c.id} className="px-5 py-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex-1 basis-72 min-w-0 break-all">
                           <div className="flex items-center gap-2 mb-1.5">
                             <span className="font-medium text-sm text-slate-800">{c.certType || '未知类别'}</span>
                             <span className={`badge ${st === 'expired' ? 'badge-red' : st === 'urgent' ? 'badge-orange' : st === 'warning' ? 'badge-amber' : st === 'ok' ? 'badge-green' : 'badge-slate'}`} style={{ fontSize: '10px' }}>
@@ -336,7 +345,7 @@ function PersonDetail({ personId }: { personId: string }) {
                             </span>
                           </div>
                           <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">
-                            <span className="text-xs text-slate-400">编号：<span className="text-slate-600 font-mono">{c.certNo || '—'}</span></span>
+                            <span className="text-xs text-slate-400">编号：<span className="text-slate-600 tabular-nums">{c.certNo || '—'}</span></span>
                             <span className="text-xs text-slate-400">发证：<span className="text-slate-600">{c.issueDate || '—'}</span></span>
                             <span className="text-xs text-slate-400">到期：<span className={`font-medium ${st === 'expired' ? 'text-red-500' : st === 'urgent' ? 'text-orange-500' : 'text-slate-600'}`}>{c.expiryDate || '—'}</span></span>
                             <span className="text-xs text-slate-600">{remainingText(days)}</span>
@@ -345,18 +354,18 @@ function PersonDetail({ personId }: { personId: string }) {
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
                           <button onClick={() => setHistoryCertId(c.id)} className="text-xs text-slate-400 hover:text-blue-500">历史</button>
-                          <button
+                          {canWrite && <button
                             onClick={() => { setEditingCert(c); setEditCertForm({ certType: c.certType || '', certNo: c.certNo || '', issueDate: c.issueDate || '', expiryDate: c.expiryDate || '', issuer: c.issuer || '' }) }}
                             className="text-xs text-slate-400 hover:text-navy-700"
-                          >编辑</button>
-                          {confirmDelCert === c.id ? (
+                          >编辑</button>}
+                          {canWrite && (confirmDelCert === c.id ? (
                             <>
                               <button onClick={() => deleteCert(c.id)} className="text-xs text-red-500 font-semibold">确认</button>
                               <button onClick={() => setConfirmDelCert(null)} className="text-xs text-slate-400">取消</button>
                             </>
                           ) : (
                             <button onClick={() => setConfirmDelCert(c.id)} className="text-xs text-slate-400 hover:text-red-500">删除</button>
-                          )}
+                          ))}
                         </div>
                       </div>
 
@@ -367,13 +376,13 @@ function PersonDetail({ personId }: { personId: string }) {
                           <div className="mt-3 pt-3 border-t border-slate-100">
                             <div className="flex items-center justify-between mb-1.5">
                               <span className="text-xs font-semibold text-slate-400">附件（{certAtts.length}）</span>
-                              <button
+                              {canWrite && <button
                                 onClick={() => triggerUpload(c.id)}
                                 disabled={uploadingCertId === c.id}
                                 className="text-xs text-navy-600 hover:text-navy-800 font-medium disabled:opacity-50"
                               >
                                 {uploadingCertId === c.id ? '上传中…' : '+ 上传附件'}
-                              </button>
+                              </button>}
                             </div>
                             {certAtts.length === 0 ? (
                               <div className="text-xs text-slate-300">暂无附件</div>
@@ -390,14 +399,14 @@ function PersonDetail({ personId }: { personId: string }) {
                                        className="text-slate-400 hover:text-navy-700 flex-shrink-0 disabled:opacity-50">
                                       {previewLoadingId === a.id ? '加载…' : '预览'}
                                     </button>
-                                    {confirmDelAtt === a.id ? (
+                                    {canWrite && (confirmDelAtt === a.id ? (
                                       <>
                                         <button onClick={() => deleteAttachment(a.id)} className="text-red-500 font-semibold flex-shrink-0">确认</button>
                                         <button onClick={() => setConfirmDelAtt(null)} className="text-slate-400 flex-shrink-0">取消</button>
                                       </>
                                     ) : (
                                       <button onClick={() => setConfirmDelAtt(a.id)} className="text-slate-400 hover:text-red-500 flex-shrink-0">删除</button>
-                                    )}
+                                    ))}
                                   </div>
                                 ))}
                               </div>
@@ -415,7 +424,7 @@ function PersonDetail({ personId }: { personId: string }) {
       </div>
 
       {/* 添加证件弹窗 */}
-      {showAddCert && (
+      {canWrite && showAddCert && (
         <div className="modal-overlay">
           <div className="modal-card max-w-md p-6">
             <div className="flex items-center justify-between mb-5">
@@ -448,7 +457,7 @@ function PersonDetail({ personId }: { personId: string }) {
       )}
 
       {/* 编辑证件弹窗 */}
-      {editingCert && (
+      {canWrite && editingCert && (
         <div className="modal-overlay">
           <div className="modal-card max-w-md p-6">
             <div className="flex items-center justify-between mb-5">

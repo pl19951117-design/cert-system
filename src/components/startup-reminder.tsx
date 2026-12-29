@@ -2,7 +2,7 @@
 
 import { accountFetch } from '@/lib/api'
 import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { certStatus } from '@/lib/cert-status'
 import { todayYMD } from '@/lib/change-log-stats'
 import { Modal } from '@/components/Modal'
@@ -28,20 +28,24 @@ function notify(c: Counts) {
 
 export function StartupReminder() {
   const router = useRouter()
+  const pathname = usePathname()
   const [counts, setCounts] = useState<Counts | null>(null)
   const [overdueTransfers, setOverdueTransfers] = useState(0)
   const [show, setShow] = useState(false)
 
   useEffect(() => {
     if (sessionStorage.getItem('cert-reminder-shown')) return
-    sessionStorage.setItem('cert-reminder-shown', '1')
+    const controller = new AbortController()
+    const { signal } = controller
     ;(async () => {
       try {
         const [certs, plans] = await Promise.all([
-          accountFetch('/api/alerts').then(r => r.json()).catch(() => []) as Promise<Cert[]>,
-          accountFetch('/api/transfer-plans').then(r => r.json()).catch(() => []) as Promise<PlanLite[]>,
+          accountFetch('/api/alerts', { signal }).then(r => r.json()).catch(() => []) as Promise<Cert[]>,
+          accountFetch('/api/transfer-plans', { signal }).then(r => r.json()).catch(() => []) as Promise<PlanLite[]>,
         ])
 
+        if (signal.aborted) return
+        sessionStorage.setItem('cert-reminder-shown', '1')
         const now = new Date()
         const c: Counts = { expired: 0, urgent: 0, warning: 0 }
         if (Array.isArray(certs)) {
@@ -62,13 +66,15 @@ export function StartupReminder() {
 
         if (hasCertAlerts) setCounts(c)
         setOverdueTransfers(overdue)
-        setShow(true)
+        // 总览已列出全部预警和超期转入转出，不遮挡正在查看的清单。
+        if (pathname !== '/') setShow(true)
         if (c.expired + c.urgent > 0) notify(c)
       } catch {
         /* 静默 */
       }
     })()
-  }, [])
+    return () => controller.abort()
+  }, [pathname])
 
   if (!show) return null
 

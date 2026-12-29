@@ -38,7 +38,7 @@ type Item =
 
 const MAX_PEOPLE = 8
 
-export function CommandPalette({ isSuperAdmin }: { isSuperAdmin: boolean }) {
+export function CommandPalette({ isSuperAdmin, canWrite }: { isSuperAdmin: boolean; canWrite: boolean }) {
   const router = useRouter()
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
@@ -85,6 +85,7 @@ export function CommandPalette({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   const items: Item[] = useMemo(() => {
     const kw = q.trim().toLowerCase()
     const cmds = COMMANDS
+      .filter(c => canWrite || c.href !== '/personnel?add=1')
       .filter(c => isSuperAdmin || !['/admin', '/backup', '/audit'].includes(c.href))
       .filter(c => !kw || c.label.toLowerCase().includes(kw) || c.keywords.toLowerCase().includes(kw))
       .map(cmd => ({ kind: 'cmd' as const, cmd }))
@@ -106,7 +107,7 @@ export function CommandPalette({ isSuperAdmin }: { isSuperAdmin: boolean }) {
       if (found.length >= MAX_PEOPLE) break
     }
     return [...found, ...cmds]
-  }, [q, people, isSuperAdmin])
+  }, [q, people, isSuperAdmin, canWrite])
 
 
   // 选中项滚动到可见

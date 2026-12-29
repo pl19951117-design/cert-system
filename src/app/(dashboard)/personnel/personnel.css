@@ -1,0 +1,195 @@
+/* 台账的筛选面板和表格共享左右对齐线。仅表格区域横向滚动。 */
+.personnel-ledger {
+  --people-pad: 16px;
+  container: people / inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.people-heading, .people-toolbar, .people-heading-tools, .people-heading-title,
+.people-view-actions, .people-filter-actions, .people-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.personnel-ledger .people-heading { justify-content: space-between; gap: 10px 16px; }
+.people-heading-title { gap: 6px 15px; align-items: baseline; }
+.people-heading-title p { margin: 0; }
+.people-heading-title b { color: var(--ink-1); font-weight: 600; }
+.people-heading-tools { margin-left: auto; }
+.people-heading-tools .action-menu-panel { width: 224px; }
+.people-heading-tools > :only-child .action-menu-panel { left: auto; right: 0; }
+.people-import-result {
+  margin-bottom: 12px;
+  padding: 9px var(--people-pad);
+  background: var(--brand-tint);
+  color: var(--brand-ink);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.people-sheet {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  min-width: 0;
+}
+
+.people-filters { padding: 14px var(--people-pad) 4px; }
+.people-criteria {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr 1fr 1.15fr auto;
+  align-items: end;
+  gap: 10px 14px;
+}
+.people-criteria > div { min-width: 0; }
+.people-criteria label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.people-criteria .input-refined { height: var(--control-size); text-overflow: ellipsis; }
+.people-query { position: relative; }
+.people-query svg { position: absolute; top: 50%; transform: translateY(-50%); left: 10px; color: var(--ink-2); pointer-events: none; }
+.people-query .input-refined { padding-left: 31px; }
+.people-extra { margin-block: 10px 4px; }
+.people-filter-actions { gap: 2px; flex-wrap: nowrap; }
+.people-filter-actions button, .people-view-actions button, .people-status button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 5px;
+  padding-inline: 8px;
+  min-height: 32px;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.people-filter-actions button { min-height: var(--control-size); color: var(--brand); }
+.people-filter-actions button:disabled, .people-view-actions button:disabled { color: var(--ink-2); }
+.people-filter-actions button:hover:enabled, .people-view-actions button:hover:enabled,
+.people-status button:hover:enabled { background: var(--surface-subtle); color: var(--brand); }
+.people-status { gap: 4px; padding: 7px var(--people-pad) 10px; }
+.people-status button { padding-inline: 11px; }
+.people-filter-actions button[aria-expanded="true"], .people-status button[aria-pressed="true"],
+.people-view-actions button:is([aria-pressed="true"],[aria-expanded="true"]) {
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+  font-weight: 600;
+}
+.people-filter-actions button:active:enabled, .people-view-actions button:active:enabled,
+.people-status button:active:enabled { background: #cce9e5; }
+.people-toolbar {
+  gap: 6px 12px;
+  padding: 8px var(--people-pad);
+  border-top: 1px solid var(--line);
+}
+.people-toolbar .segmented { padding: 2px; border-radius: 6px; }
+.people-toolbar .segmented button { padding: 4px 10px; font-size: 13px; }
+.people-match { font-size: 12px; color: var(--ink-2); }
+.people-view-actions { margin-left: auto; gap: 2px; }
+.people-view-actions button { font-size: 12px; }
+.people-stats { border-top: 1px solid var(--line); padding: 6px var(--people-pad); max-height: 240px; overflow: auto; }
+.people-stats table { width: 100%; font-size: 13px; }
+.people-stats :is(th, td) { padding: 6px; text-align: right; white-space: nowrap; }
+.people-stats tr > :first-child { text-align: left; }
+.people-stats th { font-weight: 600; }
+.people-stats thead th { position: sticky; top: -6px; background: var(--surface); color: var(--ink-2); }
+.people-stats tbody tr { border-top: 1px solid var(--line); }
+
+.people-scroll {
+  max-height: max(265px, calc(100dvh - 351px));
+  overflow: auto;
+  border-radius: 0 0 var(--panel-radius) var(--panel-radius);
+  scroll-padding-top: 40px;
+  scroll-padding-right: 228px;
+}
+.app-content .people-scroll:focus-visible { outline-offset: -2px; }
+.people-table { border-collapse: separate; border-spacing: 0; }
+.people-scroll .people-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  border-top: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-2);
+}
+.people-scroll .people-table tbody tr:not(.group-row) > td { padding-block: 5px; }
+.people-scroll .people-table tbody tr[data-selected="true"] td { background: var(--brand-tint); }
+.people-table .people-seq { color: var(--ink-2); font-size: 12px; }
+.people-table :is(.people-text, .people-number), .people-table .people-name {
+  max-width: clamp(92px, 12cqw, 220px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people-table .people-number { max-width: clamp(168px, 18cqw, 300px); }
+.people-table.table-premium td > .people-name { display: block; color: var(--brand-ink); font-size: 14px; font-weight: 600; }
+.people-table [data-expiry="expired"] { color: var(--danger); }
+.people-table [data-expiry="urgent"] { color: #994919; }
+.people-actions { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--brand); }
+.people-actions .people-remove { color: var(--danger); }
+.people-actions button:disabled { color: var(--ink-2); }
+.people-table .people-name:hover, .people-actions :is(a, button:enabled):hover { text-decoration: underline; text-underline-offset: 3px; }
+.people-table .people-name:active, .people-actions :is(a, button:enabled):active { color: var(--ink-1); }
+.people-table .people-group {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  width: min(100%, calc(100cqw - 4px));
+  min-height: 38px;
+  gap: 10px;
+  padding: 5px var(--people-pad);
+  text-align: left;
+  color: var(--ink-1);
+}
+.app-content .people-table .people-group:focus-visible { outline-offset: -2px; }
+.personnel-ledger .people-table.table-premium tr.group-row td {
+  height: 38px;
+  background: #eaf2f5;
+  border-color: #d7e4ea;
+}
+.people-group:hover { background: #dfedf1; }
+.people-org, .people-managers { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-org { font-size: 14px; font-weight: 600; }
+.people-managers { color: var(--ink-2); font-size: 12px; max-width: 30%; }
+.people-group-status { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+@container people (min-width: 820px) {
+  .people-table tr:not(.group-row) > :last-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    border-left: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .people-scroll .people-table thead tr > th:last-child { z-index: 4; background: var(--surface-subtle); }
+  .people-table tr:not(.group-row):hover > td:last-child { background: #eff8f8; }
+}
+@container people (max-width: 840px) {
+  .people-heading-title p { display: none; }
+  .people-criteria { gap: 8px; }
+  .people-filter-actions button { padding-inline: 5px; }
+  .people-scroll { scroll-padding-right: 6px; }
+}
+@container people (max-width: 710px) {
+  .people-criteria { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .people-filter-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  .people-heading-tools, .people-view-actions { margin-left: 0; }
+  .people-heading-tools > :not(:only-child) .action-menu-panel { left: 0; right: auto; }
+  .people-status { gap: 2px; }
+  .people-status button { padding-inline: 6px; font-size: 12px; }
+  .people-managers { display: none; }
+  .people-criteria [role="listbox"] { max-width: 100%; }
+}
+@container people (max-width: 540px) {
+  .people-criteria #person-f-type ~ .absolute { right: 0; }
+  .people-heading-tools .btn-secondary, .people-heading-tools .btn-primary { padding-inline: 9px; }
+  .people-view-actions { justify-content: flex-start; }
+  .people-group { flex-wrap: wrap; }
+  .people-group-status { width: 100%; margin: 0; }
+  .people-org { max-width: 50%; }
+}

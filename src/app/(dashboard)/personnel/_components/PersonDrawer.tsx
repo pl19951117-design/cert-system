@@ -39,7 +39,7 @@ type Props = {
   person: Person
   maps: PrecomputedMaps
   onClose: () => void
-  onEdit: (p: Person) => void
+  onEdit?: (p: Person) => void
 }
 
 export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
@@ -102,18 +102,18 @@ export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
           </button>
           <div className="flex items-center gap-4">
             <div className="min-w-0">
-              <div className="text-[19px] font-bold tracking-tight truncate">{p.name}</div>
+              <div className="text-[19px] font-semibold break-all pr-8">{p.name}</div>
               <div className="text-xs text-slate-500 mt-1 truncate">
                 {p.orgName || '未填写建制'}<span className="mx-1.5 opacity-50">·</span>负责人 {p.manager || '—'}
               </div>
             </div>
           </div>
-          <div className="mt-5 flex items-center gap-2">
-            <button onClick={() => onEdit(p)} className="btn-secondary !px-3 !py-1.5 !text-xs">
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            {onEdit && <button onClick={() => onEdit(p)} className="btn-secondary !px-3 !py-1.5 !text-xs">
               编辑信息
-            </button>
+            </button>}
             <Link href={`/personnel/${p.id}`} className="btn-primary !px-3 !py-1.5 !text-xs">
-              证件管理 →
+              {onEdit ? '证件管理' : '查看证件'}
             </Link>
             <Link href={`/personnel/${p.id}/print`} className="btn-secondary !px-3 !py-1.5 !text-xs">
               打印
@@ -166,9 +166,9 @@ export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
                       return (
                         <tr key={c.id} className="border-b border-slate-100 last:border-b-0">
                           <td className="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap">{c.certType || '未分类'}</td>
-                          <td className="px-2 py-2.5 text-slate-600 max-w-[150px] truncate" title={c.certNo || ''}>{c.certNo || '—'}</td>
+                          <td className="px-2 py-2.5 text-slate-600 max-w-[160px] break-all" title={c.certNo || ''}>{c.certNo || '—'}</td>
                           <td className="px-2 py-2.5 text-slate-600 tabular-nums whitespace-nowrap">{c.expiryDate || '—'}</td>
-                          <td className="px-2 py-2.5"><span className={`badge ${BADGE[st]}`}>{statusLabel[st]}</span></td>
+                          <td className="px-2 py-2.5"><span className={`badge ${BADGE[st]}`}>{st === 'none' ? '无日期' : statusLabel[st]}</span></td>
                           <td className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${REMAIN_CLASS[st]}`}>{remainingText(certExpiry(c.expiryDate).days)}</td>
                         </tr>
                       )

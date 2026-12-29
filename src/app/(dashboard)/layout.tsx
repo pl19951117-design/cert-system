@@ -1,3 +1,4 @@
+import './workspace.css'
 import { redirect } from 'next/navigation'
 import { getSession, getDashboardAccounts } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
@@ -19,7 +20,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     : 0
 
   return (
-    <div className="flex h-full">
+    <div className="flex min-h-full">
       <a href="#main-content" className="skip-link no-print">跳转到主要内容</a>
       <AppSidebar
         user={{ displayName: session.displayName, username: session.username, role: session.role }}
@@ -28,7 +29,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         pendingTransfers={pendingTransfers}
       />
       <main id="main-content" data-account={account} tabIndex={-1} className="app-main flex-1 min-h-full">
-        <WorkspaceToolbar account={account} />
+        <WorkspaceToolbar account={account} accounts={accountIds} />
         {/*
           key={account}：切换账套时整个内容子树 remount，迫使所有客户端页面
           （personnel / alerts / exams 等）重新跑各自的 useEffect 数据加载。
@@ -39,8 +40,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </div>
       </main>
       <Toaster />
-      <StartupReminder />
-      <CommandPalette key={account} isSuperAdmin={session.role === 'super_admin'} />
+      <StartupReminder key={account} />
+      <CommandPalette key={account} canWrite={session.role !== 'viewer'} isSuperAdmin={session.role === 'super_admin'} />
     </div>
   )
 }

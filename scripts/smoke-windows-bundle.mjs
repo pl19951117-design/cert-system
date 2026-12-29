@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createRequire } from 'node:module'
 import { randomBytes } from 'node:crypto'
 
 assert.equal(process.platform, 'win32', 'This check needs a Windows build')
@@ -122,6 +123,32 @@ try {
     assert.match(download.headers.get('content-disposition'), /^attachment;/)
     const unauthenticated = await fetch(base + `${source}?report=${report.id}&inline=1`, { redirect: 'manual' })
     assert.ok([302, 303, 307, 308, 401].includes(unauthenticated.status), 'Attachment must require login')
+  }
+  if (process.env.CHECK_WORKSPACE_LAYOUT === '1') {
+    const orgName = '市政基础设施建设工程事业部（江南片区）'
+    const people = ['林嘉宁', '陈思远', '周子恒'].map((姓名, i) => {
+      const expiry = new Date()
+      expiry.setDate(expiry.getDate() + [-7, 12, 59][i])
+      return {
+        姓名, 归属建制: orgName, 负责人: '吴安澜', 证件类别: ['A', 'B', 'C2'][i],
+        证件编号: '苏建安〔2026〕ABC-0000000000000' + i, 有效期: expiry.toISOString().slice(0, 10),
+      }
+    })
+    await request('/api/personnel/import', json(people))
+    await request('/api/safety-inspections', json({
+      orgName, projectName: '桥梁工程（跨江快速路）项目第三标段 S-2026-019', inspectionDate: '2026-01-12', amount: '12567890.05',
+    }))
+    await request('/api/legal-cases', json({
+      orgName, caseNo: '苏建〔2026〕民初 202600000120 号', businessCategory: '应诉', hearingDate: '2026-05-11',
+      caseType: '分包合同纠纷', party: '临时样本建设工程管理有限公司', result: '未结案', amount: '456789.12',
+    }))
+    const electron = createRequire(import.meta.url)('electron')
+    const layout = spawn(electron, ['--user-data-dir=' + path.join(temporary, 'layout-profile'), 'scripts/check-workspace-layout.cjs'], {
+      env: { ...process.env, CERT_LAYOUT_SESSION: adminCookie.slice('cert-session='.length) },
+      timeout: 150000, stdio: 'inherit',
+    })
+    const [code, signal] = await once(layout, 'exit')
+    assert.equal(code, 0, 'Windows layout checks failed' + (signal ? ' (' + signal + ')' : ''))
   }
   const exported = await request('/api/backup/export-full')
   assert.equal(Buffer.from(await exported.arrayBuffer()).subarray(0,2).toString(), 'PK')

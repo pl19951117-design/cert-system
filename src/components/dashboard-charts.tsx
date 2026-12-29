@@ -7,9 +7,9 @@ type Props = {
   ageData: { name: string; value: number }[]
 }
 
-// 品牌蓝与中性灰；类别标签和文字占比提供颜色以外的信息。
-const PIE_COLORS = ['#0071e3', '#a8b8cc', '#d2d2d7', '#e5e5ea', '#6e6e73', '#ececf0']
-// 同类数据使用相同蓝色；未知年龄以中性灰显示。
+// 品牌青绿与中性灰；类别标签和文字占比提供颜色以外的信息。
+const PIE_COLORS = ['#007a7c', '#567e9a', '#a3baca', '#dfa855', '#536977', '#ececf0']
+// 同类数据使用相同青绿色；未知年龄以中性灰显示。
 const TOOLTIP_STYLE = { border: '1px solid #e2e8f0', borderRadius: 8, boxShadow: '0 2px 8px rgb(15 23 42 / 6%)', fontSize: 12, color: '#334155' }
 
 export function DashboardCharts({ socialData, ageData }: Props) {
@@ -47,7 +47,7 @@ export function DashboardCharts({ socialData, ageData }: Props) {
                       ))}
                     </Pie>
                     <text x="100" y="115" textAnchor="middle" fill="#1d1d1f" fontSize={27} fontWeight={500}>{total}</text>
-                    <text x="100" y="137" textAnchor="middle" fill="#6e6e73" fontSize={11}>在册人员</text>
+                    <text x="100" y="137" textAnchor="middle" fill="#536977" fontSize={11}>在册人员</text>
                     <Tooltip formatter={(v) => `${v} 人`} contentStyle={TOOLTIP_STYLE} />
                   </PieChart>
                 </div>

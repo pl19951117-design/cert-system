@@ -32,4 +32,6 @@ jobs:
       - name: Prepare unpacked Windows app
         run: npx electron-builder --win --dir --publish never
       - name: Verify packaged server with temporary data
+        env:
+          CHECK_WORKSPACE_LAYOUT: '1'
         run: node scripts/smoke-windows-bundle.mjs

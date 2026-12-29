@@ -61,8 +61,8 @@ export function MonthlyChangeChart({ data, embedded = false }: Props) {
               formatter={(v, name) => [`${v} 本`, name]}
             />
             <Legend wrapperStyle={{ fontSize: 12, paddingTop: 12 }} iconType="square" iconSize={8} formatter={value => <span className="ml-1 text-slate-600">{value}</span>} />
-            <Bar dataKey="added" name="新增" fill="#0071e3" maxBarSize={16} isAnimationActive={false} radius={[4, 4, 0, 0]} />
-            <Bar dataKey="removed" name="减少" fill="#d2d2d7" maxBarSize={16} isAnimationActive={false} radius={[4, 4, 0, 0]} />
+            <Bar dataKey="added" name="新增" fill="#007a7c" maxBarSize={16} isAnimationActive={false} radius={[4, 4, 0, 0]} />
+            <Bar dataKey="removed" name="减少" fill="#a3baca" maxBarSize={16} isAnimationActive={false} radius={[4, 4, 0, 0]} />
           </BarChart>
           </ResponsiveContainer>
         </>

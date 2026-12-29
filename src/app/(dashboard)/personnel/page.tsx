@@ -11,11 +11,12 @@ import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { ChevronDown, Download, FileDown, FileUp, Plus, RefreshCw, Users } from 'lucide-react'
+import { ChevronDown, Columns3, Download, FileDown, FileUp, ListTree, Plus, RefreshCw, Search, Users } from 'lucide-react'
 import { RosterExport } from './_components/RosterExport'
 import { ActionMenu } from '@/components/action-menu'
 import { toast } from '@/components/toast'
-import { apiFetch } from '@/lib/api'
+import { Modal } from '@/components/Modal'
+import { apiFetch, getJSON } from '@/lib/api'
 import { MultiSelect } from '@/components/MultiSelect'
 import { TableRowSkeleton } from '@/components/Skeleton'
 import { statusLabel, type CertStatusKey } from '@/lib/cert-status'
@@ -44,6 +45,7 @@ import { BulkSocialModal }       from './_components/BulkSocialModal'
 import { PersonDrawer }          from './_components/PersonDrawer'
 import { groupRowsByOrg } from '@/lib/personnel/grouping'
 import { ADD_PERSON_EVENT, OPEN_PERSON_EVENT } from '@/components/command-palette'
+import './personnel.css'
 
 // 静态查表：避免 JSX 每行重算三元链
 const STATUS_BADGE_CLASS: Record<CertStatusKey, string> = {
@@ -54,22 +56,26 @@ const STATUS_BADGE_CLASS: Record<CertStatusKey, string> = {
   none:    'badge-slate',
 }
 
-// 到期日期按紧急程度着色（比状态列更快扫到问题行）
-const EXPIRY_TEXT_CLASS: Record<CertStatusKey, string> = {
-  expired: 'text-red-500 font-semibold',
-  urgent:  'text-orange-500 font-semibold',
-  warning: 'text-amber-600',
-  ok:      'text-slate-500',
-  none:    'text-slate-400',
-}
+const STATUS_FILTERS = [
+  { value: '', label: '全部人员' },
+  { value: 'expired', label: '已过期' },
+  { value: 'urgent', label: '30 天内到期' },
+  { value: 'warning', label: '31–90 天内到期' },
+  { value: 'ok', label: '正常' },
+  { value: 'none', label: '无证件或无日期' },
+]
 
-// Avatars use the shared neutral/brand palette rather than decorative colors.
+type RowAction = { action: '延期' | '删除证件' | '删除人员'; row: FlatRow }
 
 const PAGE_SIZE = 50
 // 分组视图：数据量超过这个行数且没有筛选时，默认把各建制收起（先看全局，再按需展开）
 const AUTO_COLLAPSE_ROWS = 200
 
-const COLUMNS = ['序号','归属建制','负责人','姓名','身份证号','年龄','学历','工程师','社保情况','证件类别','证件编号','有效期','证书状态','操作']
+function tableColumns(grouped: boolean, details: boolean) {
+  return ['序号', '姓名', '证件类别', '证件编号', '有效期', '证书状态',
+    ...(grouped ? [] : ['归属建制']), '负责人', '社保情况',
+    ...(details ? ['身份证号', '年龄', '学历', '工程师'] : []), '操作']
+}
 
 type ViewMode = 'grouped' | 'flat'
 
@@ -86,15 +92,6 @@ function getSavedViewMode(): ViewMode {
 }
 
 const getServerViewMode = (): ViewMode => 'grouped'
-
-function StatDot({ color, label, n }: { color: string; label: string; n: number }) {
-  return (
-    <span className="inline-flex items-center gap-1 text-xs text-slate-500">
-      <span className={`w-1 h-1 rounded-full ${color}`} />
-      {label}<span className="font-semibold text-slate-700 tabular-nums ml-0.5">{n}</span>
-    </span>
-  )
-}
 
 export default function PersonnelPage() {
   const searchParams = useSearchParams()
@@ -125,9 +122,11 @@ export default function PersonnelPage() {
   const [showBulk, setShowBulk]             = useState(false)
   const [importPreview, setImportPreview]   = useState<ImportPreviewData | null>(null)
   const [importMsg, setImportMsg]           = useState('')
-  const [confirmDel, setConfirmDel]         = useState<number | null>(null)
-  const [confirmDelCert, setConfirmDelCert] = useState<number | null>(null)
-  const [confirmExtCert, setConfirmExtCert] = useState<number | null>(null)
+  const [canWrite, setCanWrite] = useState(false)
+  const [pendingAction, setPendingAction] = useState<RowAction | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [details, setDetails] = useState(false)
+  const tableRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   // === 筛选 ===
@@ -164,6 +163,7 @@ export default function PersonnelPage() {
 
   // 筛选事件与分页/分组重置一起提交，避免先渲染旧页再用 effect 纠正。
   function resetFilterView() {
+    tableRef.current?.scrollTo(0, 0)
     setPage(1)
     setGroupMode('auto')
     setGroupOverrides(new Map())
@@ -193,6 +193,15 @@ export default function PersonnelPage() {
       window.removeEventListener(OPEN_PERSON_EVENT, onOpen)
       window.removeEventListener(ADD_PERSON_EVENT, onAdd)
     }
+  }, [])
+
+  // 只读账号保留查询、打印和导出，写操作仍由服务端逐项校验。
+  useEffect(() => {
+    let active = true
+    getJSON<{ role: string }>('/api/auth/me')
+      .then(({ role }) => { if (active) setCanWrite(role === 'editor' || role === 'super_admin') })
+      .catch(() => { /* 身份尚未确认时只显示读取入口 */ })
+    return () => { active = false }
   }, [])
 
   // === 数据加载 ===
@@ -230,6 +239,8 @@ export default function PersonnelPage() {
     [people, filters, maps],
   )
   const { filtered, flatRows, certStats, totalCerts } = view
+  const columns = tableColumns(viewMode === 'grouped', details)
+  const extraCount = [fEducation, fEngineer, fAge, fSocial].filter(Boolean).length
 
   const totalPages = Math.max(1, Math.ceil(flatRows.length / PAGE_SIZE))
   const pageSafe = Math.min(page, totalPages)
@@ -264,29 +275,20 @@ export default function PersonnelPage() {
 
   const drawerPerson = drawerId !== null ? people.find(p => p.id === drawerId) ?? null : null
 
-  // === 行内操作（modal 之外的轻量动作）===
-  async function deletePerson(id: number) {
+  async function confirmAction() {
+    if (!pendingAction || !canWrite || saving) return
+    const { action, row: { person, cert } } = pendingAction
+    setSaving(true)
     try {
-      await personnelApi.remove(id)
-      toast('已删除人员', 'success')
-      setConfirmDel(null); load()
-    } catch { /* toast 已弹 */ }
-  }
-
-  async function extendOneCert(personId: number, certId: number) {
-    try {
-      await personnelApi.extendCert(personId, certId)
-      toast('已延期', 'success')
-      setConfirmExtCert(null); load()
-    } catch { /* toast 已弹 */ }
-  }
-
-  async function deleteOneCert(personId: number, certId: number) {
-    try {
-      await personnelApi.deleteCert(personId, certId)
-      toast('已删除证件', 'success')
-      setConfirmDelCert(null); load()
-    } catch { /* toast 已弹 */ }
+      if (action === '删除人员') await personnelApi.remove(person.id)
+      else if (!cert) return
+      else if (action === '延期') await personnelApi.extendCert(person.id, cert.id)
+      else await personnelApi.deleteCert(person.id, cert.id)
+      toast(`已${action}`, 'success')
+      setPendingAction(null)
+      await load()
+    } catch { /* apiFetch 已提示 */ }
+    finally { setSaving(false) }
   }
 
   // === Excel 导入（解析 + 预览在 parent，落库在 modal）===
@@ -325,73 +327,39 @@ export default function PersonnelPage() {
     resetFilterView()
   }
 
-  /** 表格单行（平铺 / 分组两种视图共用）；grouped 时省略「归属建制」列 */
+  /** 证件字段优先，切换详细列只影响当前视图，不改变导出范围。 */
   function renderRow(row: FlatRow, seq: number, grouped: boolean) {
     const { person: p, cert: c } = row
-    const age = maps.ageMap.get(p.id) ?? null
     const st: CertStatusKey = c ? (maps.certStatusMap.get(c.id) ?? 'none') : 'none'
     return (
-      <tr key={`${p.id}-${c?.id ?? 'no'}`} className={drawerId === p.id ? '!bg-navy-50/80' : undefined}>
-        <td className="text-slate-400 text-xs text-center tabular-nums">{seq}</td>
-        {!grouped && <td className="text-xs">{p.orgName || '—'}</td>}
-        <td className="text-xs">{p.manager || '—'}</td>
-        <td className="font-medium text-slate-800">
-          <button
-            type="button"
-            onClick={() => setDrawerId(p.id)}
-            title="查看详情"
-            aria-label={`查看 ${p.name} 的详情`}
-            className="inline-flex items-center gap-2 hover:text-navy-700 group text-left"
-          >
-            <span className="group-hover:underline whitespace-nowrap">{p.name}</span>
-          </button>
-        </td>
-        <td className="text-xs text-slate-500 tabular-nums">{p.idCard || '—'}</td>
-        <td className="text-xs text-center">{age !== null ? age : '—'}</td>
-        <td className="text-xs">{p.education || '—'}</td>
-        <td className="text-xs">{p.engineer || '—'}</td>
-        <td className="text-xs">{p.socialSecurity || '—'}</td>
-        <td className="text-xs max-w-[140px] truncate" title={c?.certType || ''}>{c?.certType || '—'}</td>
-        <td className="text-xs max-w-[150px] truncate" title={c?.certNo || ''}>{c?.certNo || '—'}</td>
-        <td className={`text-xs tabular-nums ${EXPIRY_TEXT_CLASS[st]}`}>{c?.expiryDate || '—'}</td>
+      <tr key={`${p.id}-${c?.id ?? 'no'}`} data-selected={drawerId === p.id}>
+        <td className="people-seq">{seq}</td>
         <td>
-          <span className={`badge ${STATUS_BADGE_CLASS[st]}`}>
-            {statusLabel[st]}
-          </span>
+          <button type="button" className="people-name" onClick={() => setDrawerId(p.id)}
+            title={p.name} aria-label={`查看 ${p.name} 的详情`}>{p.name}</button>
         </td>
-        <td className="px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <button onClick={() => setEditPerson(p)} className="text-xs text-navy-700 hover:text-navy-900 font-medium whitespace-nowrap">编辑</button>
-            <Link href={`/personnel/${p.id}`} className="text-xs text-navy-600 hover:text-navy-800 font-medium whitespace-nowrap">证件管理</Link>
-            {c ? (
-              <>
-                {confirmExtCert === c.id ? (
-                  <>
-                    <button onClick={() => extendOneCert(p.id, c.id)} className="text-xs text-blue-600 font-semibold whitespace-nowrap">确认延期</button>
-                    <button onClick={() => setConfirmExtCert(null)} className="text-xs text-slate-400">取消</button>
-                  </>
-                ) : (
-                  <button onClick={() => setConfirmExtCert(c.id)} className="text-xs text-blue-500 hover:text-blue-600 font-medium whitespace-nowrap">延期</button>
-                )}
-                {confirmDelCert === c.id ? (
-                  <>
-                    <button onClick={() => deleteOneCert(p.id, c.id)} className="text-xs text-red-500 font-semibold">确认</button>
-                    <button onClick={() => setConfirmDelCert(null)} className="text-xs text-slate-400">取消</button>
-                  </>
-                ) : (
-                  <button onClick={() => setConfirmDelCert(c.id)} className="text-xs text-slate-400 hover:text-red-500 whitespace-nowrap">删除证件</button>
-                )}
-              </>
-            ) : (
-              confirmDel === p.id ? (
-                <>
-                  <button onClick={() => deletePerson(p.id)} className="text-xs text-red-500 font-semibold whitespace-nowrap">确认删除人员</button>
-                  <button onClick={() => setConfirmDel(null)} className="text-xs text-slate-400">取消</button>
-                </>
-              ) : (
-                <button onClick={() => setConfirmDel(p.id)} className="text-xs text-slate-400 hover:text-red-500 whitespace-nowrap">删除人员</button>
-              )
-            )}
+        <td className="people-text" title={c?.certType ?? undefined}>{c?.certType || '—'}</td>
+        <td className="people-number" title={c?.certNo ?? undefined}>{c?.certNo || '—'}</td>
+        <td data-expiry={st}>{c?.expiryDate || '—'}</td>
+        <td><span className={`badge ${STATUS_BADGE_CLASS[st]}`}>{st === 'none' && c ? '无日期' : statusLabel[st]}</span></td>
+        {!grouped && <td className="people-text" title={p.orgName ?? undefined}>{p.orgName || '—'}</td>}
+        <td className="people-text" title={p.manager ?? undefined}>{p.manager || '—'}</td>
+        <td className="people-text" title={p.socialSecurity ?? undefined}>{p.socialSecurity || '—'}</td>
+        {details && <>
+          <td>{p.idCard || '—'}</td>
+          <td>{maps.ageMap.get(p.id) ?? '—'}</td>
+          <td className="people-text">{p.education || '—'}</td>
+          <td className="people-text">{p.engineer || '—'}</td>
+        </>}
+        <td>
+          <div className="people-actions">
+            {canWrite && <button onClick={() => setEditPerson(p)}>编辑</button>}
+            <Link href={`/personnel/${p.id}`}>{canWrite ? '证件管理' : '查看详情'}</Link>
+            {canWrite && c && <button onClick={() => setPendingAction({ action: '延期', row })}
+              disabled={!c.expiryDate} title={c.expiryDate ? '有效期延长三年' : '请先填写有效期'}>延期</button>}
+            {canWrite && <button className="people-remove" onClick={() => setPendingAction({ action: c ? '删除证件' : '删除人员', row })}>
+              {c ? '删除证件' : '删除人员'}
+            </button>}
           </div>
         </td>
       </tr>
@@ -400,106 +368,87 @@ export default function PersonnelPage() {
 
   return (
     <div className="personnel-ledger">
-      {/* 页头 */}
-      <div className="page-header">
-        <div className="page-header-bar" />
-        <div className="flex-1">
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">人员证件管理</h1>
-          <p className="text-xs text-slate-400 mt-0.5">共 {people.length} 人 · 已筛选 {filtered.length} 人</p>
+      <header className="page-header people-heading">
+        <div className="people-heading-title">
+          <h1>人员证件管理</h1>
+          {!loading && !loadError && <p>在册 <b>{people.length}</b> 人，分属 <b>{dropdowns.orgs.length}</b> 个建制</p>}
         </div>
-        <div className="self-center flex flex-wrap items-center gap-2">
-          {importMsg && <span role="status" className="text-xs text-slate-500 bg-slate-100 rounded-md px-2.5 py-1">{importMsg}</span>}
+        <div className="people-heading-tools">
           <ActionMenu label="数据工具" openHash="#personnel-import">
-            <button onClick={downloadImportTemplate}><FileDown size={16} aria-hidden="true" />下载模板</button>
-            <button onClick={() => fileRef.current?.click()}><FileUp size={16} aria-hidden="true" />导入数据</button>
-            <button onClick={() => setShowRoster(true)}><Download size={16} aria-hidden="true" />导出数据（三类人员名单）</button>
-            <button onClick={exportExcel} disabled={loading || loadError || flatRows.length === 0}><Download size={16} aria-hidden="true" />导出当前筛选明细</button>
+            <button onClick={downloadImportTemplate}><FileDown size={16} aria-hidden />下载模板</button>
+            {canWrite && <button onClick={() => fileRef.current?.click()} disabled={loading || loadError}><FileUp size={16} aria-hidden />导入数据</button>}
+            <button onClick={() => setShowRoster(true)}><Download size={16} aria-hidden />导出数据（三类人员名单）</button>
+            <button onClick={exportExcel} disabled={loading || loadError || flatRows.length === 0}><Download size={16} aria-hidden />导出当前筛选明细</button>
+            {canWrite && <button onClick={regroup} disabled={regrouping || loading || loadError || !people.length}
+              title="把同建制、同负责人的人员重新排到一起">
+              <ListTree size={16} aria-hidden />{regrouping ? '整理中…' : '按建制归类（调整排序）'}
+            </button>}
           </ActionMenu>
-          {showRoster && <RosterExport onClose={() => setShowRoster(false)} />}
-          <input ref={fileRef} id="personnel-import" type="file" accept=".xlsx,.xls" onChange={handleImport} className="hidden" />
-          <button onClick={() => setShowBulk(true)} className="btn-secondary !py-2 !px-3 !text-xs">
-            批量更新社保
-          </button>
-          <button
-            onClick={regroup}
-            disabled={regrouping}
-            title="把同建制、同负责人的人员重新排到一起"
-            className="btn-secondary !py-2 !px-3 !text-xs disabled:opacity-60"
-          >
-            {regrouping ? '整理中…' : '按建制归类'}
-          </button>
-          <button onClick={() => setShowAdd(true)} className="btn-primary !py-2 !px-4 !text-sm">
-            <Plus size={16} strokeWidth={1.7} aria-hidden="true" />添加人员
-          </button>
+          {canWrite && <>
+            <input ref={fileRef} id="personnel-import" type="file" accept=".xlsx,.xls" onChange={handleImport} className="hidden" />
+            <button onClick={() => setShowBulk(true)} disabled={loading || loadError || !people.length} className="btn-secondary">批量更新社保</button>
+            <button onClick={() => setShowAdd(true)} className="btn-primary">
+              <Plus size={16} strokeWidth={1.8} aria-hidden />添加人员
+            </button>
+          </>}
         </div>
-      </div>
+      </header>
+      {importMsg && <p role="status" className="people-import-result">{importMsg}</p>}
+      {showRoster && <RosterExport onClose={() => setShowRoster(false)} />}
 
-      <section className="ledger-summary" aria-label="人员台账概况">
-        <div><span>在册人员</span><strong>{loading || loadError ? '—' : people.length}<small>人</small></strong></div>
-        <div><span>证件总数</span><strong>{loading || loadError ? '—' : people.reduce((n, person) => n + person.certificates.length, 0)}<small>本</small></strong></div>
-        <div><span>归属建制</span><strong>{loading || loadError ? '—' : dropdowns.orgs.length}<small>个</small></strong></div>
-        <div><span>当前筛选</span><strong>{loading || loadError ? '—' : filtered.length}<small>人</small></strong></div>
-      </section>
-
-      {/* 筛选栏 — 常用条件一行，低频条件折叠进「更多」 */}
-      <div className="filter-bar">
-        <div className="ledger-filter-title"><h2>筛选人员</h2><span>按姓名、建制或证件状态快速查找</span></div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <div>
-            <label htmlFor="person-f-name" className="block text-xs font-medium text-slate-500 mb-1">姓名</label>
-            <input id="person-f-name" value={fName} onChange={e => changeFilter(setFName, e.target.value)} placeholder="输入姓名"
-              className="input-refined !py-2 !px-3 text-sm" />
+      <div className="people-sheet">
+        <section className="people-filters" aria-label="筛选人员">
+          <div className="people-criteria">
+            <div>
+              <label htmlFor="person-f-name">姓名</label>
+              <div className="people-query">
+                <Search size={15} aria-hidden />
+                <input id="person-f-name" type="search" value={fName} onChange={e => changeFilter(setFName, e.target.value)} placeholder="输入姓名" className="input-refined" />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="person-f-org">归属建制</label>
+              <input id="person-f-org" type="search" value={fOrg} onChange={e => changeFilter(setFOrg, e.target.value)} placeholder="输入建制名称" className="input-refined" />
+            </div>
+            <div>
+              <label htmlFor="person-f-manager">负责人</label>
+              <input id="person-f-manager" type="search" value={fManager} onChange={e => changeFilter(setFManager, e.target.value)} placeholder="输入负责人" className="input-refined" />
+            </div>
+            <div>
+              <label htmlFor="person-f-type">证件类别</label>
+              <MultiSelect id="person-f-type" ariaLabel="证件类别" options={dropdowns.certTypes} selected={fCertType} onChange={value => changeFilter(setFCertType, value)} />
+            </div>
+            <div className="people-filter-actions">
+              <button type="button" onClick={() => setShowMoreFilters(v => !v)} aria-expanded={showMoreFilters}>
+                {showMoreFilters ? '收起筛选' : '更多筛选'}{extraCount > 0 && ` (${extraCount})`}
+                <ChevronDown size={14} aria-hidden className={showMoreFilters ? 'rotate-180' : ''} />
+              </button>
+              <button type="button" onClick={resetFilters} disabled={!hasFilter} aria-label="清除所有筛选">清空</button>
+            </div>
           </div>
-          <div>
-            <label htmlFor="person-f-org" className="block text-xs font-medium text-slate-500 mb-1">归属建制</label>
-            <input id="person-f-org" value={fOrg} onChange={e => changeFilter(setFOrg, e.target.value)} placeholder="输入建制名称"
-              className="input-refined !py-2 !px-3 text-sm" />
-          </div>
-          <div>
-            <label htmlFor="person-f-manager" className="block text-xs font-medium text-slate-500 mb-1">负责人</label>
-            <input id="person-f-manager" value={fManager} onChange={e => changeFilter(setFManager, e.target.value)} placeholder="输入负责人姓名"
-              className="input-refined !py-2 !px-3 text-sm" />
-          </div>
-          <div>
-            <label htmlFor="person-f-type" className="block text-xs font-medium text-slate-500 mb-1">证件类别</label>
-            <MultiSelect id="person-f-type" ariaLabel="证件类别" options={dropdowns.certTypes} selected={fCertType} onChange={value => changeFilter(setFCertType, value)} />
-          </div>
-          <div>
-            <label htmlFor="person-f-status" className="block text-xs font-medium text-slate-500 mb-1">证件状态</label>
-            <select id="person-f-status" value={fCertStatus} onChange={e => changeFilter(setFCertStatus, e.target.value)}
-              className="input-refined !py-2 !px-3 text-sm">
-              <option value="">全部</option>
-              <option value="expired">已过期</option>
-              <option value="urgent">紧急（30天内）</option>
-              <option value="warning">预警（90天内）</option>
-              <option value="ok">正常</option>
-              <option value="none">无证件</option>
-            </select>
-          </div>
-        </div>
 
         {showMoreFilters && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mt-3 pt-3 border-t border-slate-100">
+          <div className="people-criteria people-extra">
             <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1" htmlFor="person-more-education">学历</label>
+              <label htmlFor="person-more-education">学历</label>
               <select id="person-more-education" value={fEducation} onChange={e => changeFilter(setFEducation, e.target.value)}
-                className="input-refined !py-2 !px-3 text-sm">
+                className="input-refined">
                 <option value="">全部</option>
                 {dropdowns.educations.map(ed => <option key={ed} value={ed}>{ed}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1" htmlFor="person-more-engineer">工程师</label>
+              <label htmlFor="person-more-engineer">工程师</label>
               <select id="person-more-engineer" value={fEngineer} onChange={e => changeFilter(setFEngineer, e.target.value)}
-                className="input-refined !py-2 !px-3 text-sm">
+                className="input-refined">
                 <option value="">全部</option>
                 {dropdowns.engineers.map(g => <option key={g} value={g}>{g}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1" htmlFor="person-more-age">年龄</label>
+              <label htmlFor="person-more-age">年龄</label>
               <select id="person-more-age" value={fAge} onChange={e => changeFilter(setFAge, e.target.value)}
-                className="input-refined !py-2 !px-3 text-sm">
+                className="input-refined">
                 <option value="">全部</option>
                 <option value="30-">30岁及以下</option>
                 <option value="31-40">31-40岁</option>
@@ -509,9 +458,9 @@ export default function PersonnelPage() {
               </select>
             </div>
             <div>
-              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1" htmlFor="person-more-social">社保情况</label>
+              <label htmlFor="person-more-social">社保情况</label>
               <select id="person-more-social" value={fSocial} onChange={e => changeFilter(setFSocial, e.target.value)}
-                className="input-refined !py-2 !px-3 text-sm">
+                className="input-refined">
                 <option value="">全部</option>
                 {dropdowns.socials.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
@@ -519,110 +468,87 @@ export default function PersonnelPage() {
           </div>
         )}
 
-        <div className="flex items-center gap-4 mt-3">
-          <button onClick={() => setShowMoreFilters(v => !v)}
-            aria-expanded={showMoreFilters}
-            className="text-xs text-slate-400 hover:text-slate-600 font-medium inline-flex items-center gap-1">
-            {showMoreFilters ? '收起' : '更多筛选'}
-            <svg className={`w-3 h-3 transition-transform ${showMoreFilters ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
-            </svg>
-            {!showMoreFilters && (fEducation || fEngineer || fAge || fSocial) && (
-              <span className="w-1.5 h-1.5 rounded-full bg-navy-600" aria-label="有生效的隐藏筛选" />
-            )}
-          </button>
-          {hasFilter && (
-            <button onClick={resetFilters}
-              className="text-xs text-navy-600 hover:text-navy-800 font-medium">
-              清除所有筛选
-            </button>
-          )}
+        </section>
+
+        <div className="people-status" role="group" aria-label="证件状态快捷筛选">
+          {STATUS_FILTERS.map(item => (
+            <button key={item.value} type="button" aria-pressed={fCertStatus === item.value}
+              onClick={() => changeFilter(setFCertStatus, item.value)}>{item.label}</button>
+          ))}
         </div>
-      </div>
 
-      <div className="ledger-status-tabs" role="group" aria-label="证件状态快捷筛选">
-        {[{value:'',label:'全部人员'}, {value:'expired',label:'已过期'}, {value:'urgent',label:'30 天内到期'}, {value:'warning',label:'31–90 天内到期'}, {value:'none',label:'无证件'}].map(item => (
-          <button key={item.value} type="button" aria-pressed={fCertStatus === item.value} onClick={() => changeFilter(setFCertStatus, item.value)}>{item.label}</button>
-        ))}
-      </div>
-
-      {/* 证件统计 */}
-      {!loading && totalCerts > 0 && (
-        <div className="mb-6">
-          <div className="flex items-center justify-between mb-3">
-            <div className="section-label !mb-0">
-              <div className="section-label-bar" />
-              <span className="section-label-text">证件统计{hasFilter ? '（已筛选）' : ''} · 共 {totalCerts} 张</span>
+        {!loading && !loadError && (
+          <div className="people-toolbar">
+            <div className="segmented" role="group" aria-label="表格视图">
+              <button type="button" aria-pressed={viewMode === 'grouped'} onClick={() => switchView('grouped')}>按建制分组</button>
+              <button type="button" aria-pressed={viewMode === 'flat'} onClick={() => switchView('flat')}>平铺列表</button>
             </div>
-            <button onClick={() => setShowStats(s => !s)} aria-expanded={showStats} className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-navy-700 font-medium">
-              {showStats ? '收起分类统计' : '展开分类统计'}<ChevronDown size={14} aria-hidden="true" className={showStats ? 'rotate-180' : ''} />
-            </button>
+            <span aria-live="polite" className="people-match">
+              {hasFilter ? `筛选到 ${filtered.length} 人，` : '共 '}{totalCerts} 本证件
+            </span>
+            <div className="people-view-actions">
+              {viewMode === 'grouped' && groups.length > 0 && <>
+                <button type="button" onClick={() => setAllGroups(true)} disabled={openGroupCount === groups.length}>全部展开</button>
+                <button type="button" onClick={() => setAllGroups(false)} disabled={!openGroupCount}>全部收起</button>
+              </>}
+              <button type="button" onClick={() => setDetails(v => !v)} aria-pressed={details}
+                title="显示身份证号、年龄、学历和工程师信息"><Columns3 size={15} aria-hidden />详细列</button>
+              <button type="button" onClick={() => setShowStats(v => !v)} aria-expanded={showStats && totalCerts > 0}
+                disabled={!totalCerts}>分类统计<ChevronDown size={14} aria-hidden className={showStats && totalCerts > 0 ? 'rotate-180' : ''} /></button>
+            </div>
           </div>
+        )}
 
-          {showStats && (
-            // auto-fit：证件类别（A/B/C1/C2/C3）自动挤进一行，窄屏才换行
-            <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(148px, 1fr))' }}>
-              {certStats.map(s => {
-                const pct = totalCerts ? Math.round((s.total / totalCerts) * 100) : 0
-                return (
-                  <div key={s.type} className="cert-distribution-card card-elevated p-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-700 truncate" title={s.type}>{s.type}</span>
-                      <span className="text-[10px] font-medium text-slate-400 tabular-nums shrink-0">{pct}%</span>
-                    </div>
-                    <div className="flex items-baseline gap-1 mt-1">
-                      <span className="text-xl font-bold text-slate-900 tabular-nums leading-none">{s.total}</span>
-                      <span className="text-[10px] text-slate-400">张</span>
-                    </div>
-                    <div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-1.5">
-                      {s.ok > 0      && <StatDot color="bg-emerald-400" label="正常" n={s.ok} />}
-                      {s.warning > 0 && <StatDot color="bg-amber-400"   label="预警" n={s.warning} />}
-                      {s.urgent > 0  && <StatDot color="bg-orange-400"  label="紧急" n={s.urgent} />}
-                      {s.expired > 0 && <StatDot color="bg-red-500"     label="过期" n={s.expired} />}
-                      {s.none > 0    && <StatDot color="bg-slate-300"   label="无日期" n={s.none} />}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      )}
+        {showStats && !loading && !loadError && totalCerts > 0 && (
+          <div className="people-stats">
+            <table>
+              <caption className="sr-only">当前结果的证件分类统计</caption>
+              <thead><tr>{['证件类别','合计','占比','正常','预警','紧急','过期','无日期'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+              <tbody>{certStats.map(stat => (
+                <tr key={stat.type}>
+                  <th scope="row">{stat.type}</th>
+                  <td>{stat.total}</td><td>{Math.round(stat.total / totalCerts * 100)}%</td>
+                  <td>{stat.ok}</td><td>{stat.warning}</td><td>{stat.urgent}</td>
+                  <td>{stat.expired}</td><td>{stat.none}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
 
-      {/* 表格 */}
       {loading ? (
-        <div className="card-elevated overflow-hidden" role="status" aria-live="polite" aria-busy="true">
+        <div className="overflow-hidden" role="status" aria-live="polite" aria-busy="true">
           <span className="sr-only">数据加载中…</span>
           <div className="overflow-x-auto">
-            <AlignedTable columns={COLUMNS} className="w-full table-premium table-compact">
+            <AlignedTable columns={columns} className="w-full table-premium table-compact">
               <thead>
                 <tr>
-                  {COLUMNS.map(h => (
+                  {columns.map(h => (
                     <th key={h} scope="col">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                <TableRowSkeleton cols={COLUMNS.length} count={8} />
+                <TableRowSkeleton cols={columns.length} count={8} />
               </tbody>
             </AlignedTable>
           </div>
         </div>
       ) : loadError ? (
-        <div className="card-elevated p-10 text-center" role="alert">
+        <div className="p-10 text-center" role="alert">
           <RefreshCw size={24} strokeWidth={1.5} className="mx-auto mb-3 text-slate-400" aria-hidden="true" />
           <p className="text-sm font-semibold text-slate-800">人员信息暂时无法加载</p>
           <p className="mt-1 text-xs text-slate-500">请检查连接后重试，当前筛选条件会保留。</p>
           <button className="btn-secondary mt-4" onClick={load}>重新加载</button>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="card-elevated p-14 text-center" role="status">
+        <div className="px-4 py-12 text-center" role="status">
           <Users size={32} strokeWidth={1.5} className="text-slate-400 mx-auto mb-3" aria-hidden="true" />
           <div className="text-sm font-semibold text-slate-600">
             {people.length === 0 ? '暂无人员' : '没有符合条件的人员'}
           </div>
           <div className="mt-3 flex items-center justify-center gap-3">
-            {people.length === 0 ? (
+            {people.length === 0 ? canWrite && (
               <>
                 <button onClick={() => setShowAdd(true)} className="text-xs text-navy-600 hover:text-navy-800 font-semibold">+ 添加第一个人员</button>
                 <span className="text-slate-200">|</span>
@@ -634,31 +560,8 @@ export default function PersonnelPage() {
           </div>
         </div>
       ) : (
-        <div className="card-elevated overflow-hidden">
-          {/* 表格工具条：视图切换 + 分组展开控制 */}
-          <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-[var(--line)]">
-            <div className="segmented" role="group" aria-label="表格视图">
-              <button type="button" aria-pressed={viewMode === 'grouped'} onClick={() => switchView('grouped')}>按建制分组</button>
-              <button type="button" aria-pressed={viewMode === 'flat'} onClick={() => switchView('flat')}>平铺列表</button>
-            </div>
-            {viewMode === 'grouped' ? (
-              <>
-                <span className="text-xs text-slate-400">
-                  {groups.length} 个建制 · {filtered.length} 人 · 已展开 {openGroupCount} 个
-                </span>
-                <div className="ml-auto flex items-center gap-3">
-                  <button type="button" onClick={() => setAllGroups(true)} className="text-xs text-navy-600 hover:text-navy-800 font-medium">全部展开</button>
-                  <span className="text-slate-200" aria-hidden="true">|</span>
-                  <button type="button" onClick={() => setAllGroups(false)} className="text-xs text-navy-600 hover:text-navy-800 font-medium">全部收起</button>
-                </div>
-              </>
-            ) : (
-              <span className="text-xs text-slate-400">{flatRows.length} 行 · 每页 {PAGE_SIZE} 行</span>
-            )}
-          </div>
-
-          <div className="overflow-x-auto">
-          <AlignedTable columns={viewMode === 'grouped' ? COLUMNS.filter(h => h !== '归属建制') : COLUMNS} className="w-full table-premium table-compact">
+        <div ref={tableRef} className="people-scroll" tabIndex={0} role="region" aria-label="人员证件列表">
+          <AlignedTable columns={columns} className="people-table w-full table-premium table-compact">
             <caption className="sr-only">
               {viewMode === 'grouped'
                 ? `人员证件列表，按归属建制分为 ${groups.length} 组，共 ${flatRows.length} 行`
@@ -667,7 +570,7 @@ export default function PersonnelPage() {
             {/* 分组全部收起时只剩组标题行，表头没有意义且会被拉散，隐藏 */}
             <thead className={viewMode === 'grouped' && openGroupCount === 0 ? 'sr-only' : undefined}>
               <tr>
-                {(viewMode === 'grouped' ? COLUMNS.filter(h => h !== '归属建制') : COLUMNS).map(h => (
+                {columns.map(h => (
                   <th key={h} scope="col">{h}</th>
                 ))}
               </tr>
@@ -679,28 +582,28 @@ export default function PersonnelPage() {
                 return (
                   <tbody key={g.org}>
                     <tr className="group-row">
-                      <td colSpan={COLUMNS.length - 1} className="!p-0">
+                      <td colSpan={columns.length} className="!p-0">
                         <button
                           type="button"
                           onClick={() => toggleGroup(g.org)}
                           aria-expanded={open}
-                          className="w-full flex items-center gap-3 px-4 py-2.5 text-left"
+                          className="people-group"
                         >
                           <svg className={`w-3.5 h-3.5 text-navy-400 flex-shrink-0 transition-transform duration-200 ${open ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
                           </svg>
-                          <span className="text-[13px] font-semibold text-navy-900 whitespace-nowrap">{g.org}</span>
-                          <span className="text-[11.5px] text-slate-500 tabular-nums whitespace-nowrap">{g.people} 人 · {g.certs} 本</span>
+                          <span className="people-org" title={g.org}>{g.org}</span>
+                          <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">{g.people} 人 · {g.certs} 本</span>
                           {g.managers.length > 0 && (
-                            <span className="text-[11.5px] text-slate-400 truncate min-w-0">
+                            <span className="people-managers">
                               负责人：{g.managers.slice(0, 3).join('、')}{g.managers.length > 3 ? ` 等 ${g.managers.length} 人` : ''}
                             </span>
                           )}
-                          <span className="ml-auto flex items-center gap-1.5 flex-shrink-0">
+                          <span className="people-group-status">
                             {g.expired > 0 && <span className="badge badge-red">过期 {g.expired}</span>}
                             {g.urgent > 0  && <span className="badge badge-orange">紧急 {g.urgent}</span>}
                             {g.warning > 0 && <span className="badge badge-amber">预警 {g.warning}</span>}
-                            {clean && <span className="text-[11px] font-medium text-emerald-600">✓ 均在有效期</span>}
+                            {clean && <span className="text-xs font-medium text-emerald-700">暂无到期预警</span>}
                           </span>
                         </button>
                       </td>
@@ -715,22 +618,22 @@ export default function PersonnelPage() {
               </tbody>
             )}
           </AlignedTable>
-          </div>
         </div>
       )}
+      </div>
 
       {/* 分页 */}
-      {!loading && viewMode === 'flat' && flatRows.length > PAGE_SIZE && (
+      {!loading && !loadError && viewMode === 'flat' && flatRows.length > PAGE_SIZE && (
         <nav aria-label="分页" className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mt-4">
           <span className="text-xs text-slate-400" aria-live="polite">
             第 {(pageSafe - 1) * PAGE_SIZE + 1}–{Math.min(pageSafe * PAGE_SIZE, flatRows.length)} 条 · 共 {flatRows.length} 条
           </span>
           <div className="flex items-center gap-2">
-            <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={pageSafe <= 1}
+            <button onClick={() => { tableRef.current?.scrollTo(0, 0); setPage(pageSafe - 1) }} disabled={pageSafe <= 1}
               aria-label="上一页"
               className="btn-secondary !py-1.5 !px-3 !text-xs disabled:opacity-40">上一页</button>
             <span className="text-xs text-slate-500 tabular-nums" aria-current="page">{pageSafe} / {totalPages}</span>
-            <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={pageSafe >= totalPages}
+            <button onClick={() => { tableRef.current?.scrollTo(0, 0); setPage(pageSafe + 1) }} disabled={pageSafe >= totalPages}
               aria-label="下一页"
               className="btn-secondary !py-1.5 !px-3 !text-xs disabled:opacity-40">下一页</button>
           </div>
@@ -743,12 +646,31 @@ export default function PersonnelPage() {
           person={drawerPerson}
           maps={maps}
           onClose={() => setDrawerId(null)}
-          onEdit={p => setEditPerson(p)}
+          onEdit={canWrite ? setEditPerson : undefined}
         />
       )}
 
       {/* 模态框：state 全部在 modal 内部，parent 只控开关 + 接收完成事件 */}
-      {showAdd && (
+      {canWrite && pendingAction && (
+        <Modal size="sm" title={`确认${pendingAction.action}`} onClose={() => { if (!saving) setPendingAction(null) }}>
+          <div className="p-5 space-y-4">
+            <p className="break-all">
+              <strong>{pendingAction.row.person.name}</strong>
+              {pendingAction.row.cert && `　${pendingAction.row.cert.certType || '未分类'}　${pendingAction.row.cert.certNo || '未填编号'}`}
+            </p>
+            <p>{pendingAction.action === '延期'
+              ? `将从原有效期 ${pendingAction.row.cert?.expiryDate} 起延长三年。`
+              : pendingAction.action === '删除人员' ? '该人员会移入回收站。' : '仅将这本证件移入回收站，保留人员信息。'}</p>
+            <div className="flex justify-end gap-2">
+              <button className="btn-secondary" disabled={saving} onClick={() => setPendingAction(null)}>取消</button>
+              <button className={pendingAction.action === '延期' ? 'btn-primary' : 'btn-primary !bg-[#b53936] hover:!bg-[#952d2b]'}
+                disabled={saving} onClick={confirmAction}>{saving ? '处理中…' : `确认${pendingAction.action}`}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {canWrite && showAdd && (
         <AddPersonModal
           initial={addPrefill ?? undefined}
           options={{ orgs: dropdowns.orgs, managers: dropdowns.managers, engineers: dropdowns.engineers }}
@@ -757,7 +679,7 @@ export default function PersonnelPage() {
         />
       )}
 
-      {editPerson && (
+      {canWrite && editPerson && (
         <EditPersonModal
           person={editPerson}
           options={{ orgs: dropdowns.orgs, managers: dropdowns.managers, engineers: dropdowns.engineers }}
@@ -766,7 +688,7 @@ export default function PersonnelPage() {
         />
       )}
 
-      {importPreview && (
+      {canWrite && importPreview && (
         <ImportPreviewModal
           preview={importPreview}
           onClose={() => setImportPreview(null)}
@@ -774,7 +696,7 @@ export default function PersonnelPage() {
         />
       )}
 
-      {showBulk && (
+      {canWrite && showBulk && (
         <BulkSocialModal people={people}
           onClose={() => setShowBulk(false)}
           onSynced={load}

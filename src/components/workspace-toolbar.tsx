@@ -1,8 +1,8 @@
 'use client'
 
-import { useSyncExternalStore } from 'react'
-import { usePathname } from 'next/navigation'
-import { ChevronRight, PanelLeft, Search, Building2 } from 'lucide-react'
+import { useEffect, useSyncExternalStore, useTransition } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import { ChevronDown, ChevronRight, PanelLeft, Search, Building2 } from 'lucide-react'
 import { OPEN_PALETTE_EVENT } from '@/components/command-palette'
 
 const TITLES: Record<string, string> = {
@@ -21,7 +21,21 @@ function subscribe(callback: () => void) {
 const getCollapsed = () => document.documentElement.dataset.sidebar === 'collapsed'
 const getServerCollapsed = () => false
 
-export function WorkspaceToolbar({ account }: { account: string }) {
+export function WorkspaceToolbar({ account, accounts }: { account: string; accounts: string[] }) {
+  const router = useRouter()
+  const [switching, startTransition] = useTransition()
+  useEffect(() => {
+    if (!account) return
+    const saved = document.cookie.split('; ').find(entry => entry.startsWith('cert-account='))?.slice('cert-account='.length)
+    if (!saved || !accounts.some(id => encodeURIComponent(id) === saved)) {
+      document.cookie = `cert-account=${encodeURIComponent(account)}; path=/`
+    }
+  }, [account, accounts])
+  function switchAccount(next: string) {
+    document.cookie = `cert-account=${encodeURIComponent(next)}; path=/`
+    startTransition(() => router.refresh())
+  }
+
   const pathname = usePathname()
   const collapsed = useSyncExternalStore(subscribe, getCollapsed, getServerCollapsed)
   const title = TITLES[pathname] ?? (pathname.startsWith('/personnel/') ? '人员详情' : '工作空间')
@@ -39,14 +53,22 @@ export function WorkspaceToolbar({ account }: { account: string }) {
         <PanelLeft size={19} strokeWidth={1.7} aria-hidden="true" />
       </button>
       <div className="workspace-breadcrumb" aria-label="当前位置">
-        <Building2 size={15} strokeWidth={1.6} aria-hidden="true" />
-        <span className="workspace-account" title={account}>{account || '工作空间'}</span>
+        <label className="workspace-account" title={account || '当前账套'}>
+          <Building2 size={16} aria-hidden />
+          <span>{switching ? '切换中…' : account || '暂无账套'}</span>
+          <select id="sidebar-account" aria-label="当前账套" value={account} disabled={switching || !accounts.length}
+            onChange={e => switchAccount(e.target.value)}>
+            {!accounts.length && <option value="">暂无账套</option>}
+            {accounts.map(id => <option key={id} value={id}>{id}</option>)}
+          </select>
+          <ChevronDown size={14} aria-hidden />
+        </label>
         <ChevronRight size={13} aria-hidden="true" />
         <span className="workspace-current">{title}</span>
       </div>
       <button type="button" className="toolbar-search" onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE_EVENT))} aria-label="搜索人员或页面">
         <Search size={16} strokeWidth={1.7} aria-hidden="true" />
-        <span>搜索</span><kbd>Ctrl K</kbd>
+        <span>搜索人员、证件编号或页面</span><kbd>Ctrl K</kbd>
       </button>
     </header>
   )

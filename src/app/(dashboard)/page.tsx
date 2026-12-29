@@ -1,3 +1,5 @@
+import './overview.css'
+import { ExpiryQueue } from '@/components/expiry-queue'
 import { BusinessYearSummary } from '@/components/business-year-summary'
 import { computeBusinessYearStats } from '@/lib/business-year-stats'
 import { AlignedTable } from '@/components/aligned-table'
@@ -5,15 +7,15 @@ import Link from 'next/link'
 import { getSession, getDashboardAccounts } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { redirect } from 'next/navigation'
-import { getAge, expiryList, remainingText, statusLabel } from '@/lib/cert-status'
+import { getAge, expiryList } from '@/lib/cert-status'
 import { DashboardCharts } from '@/components/dashboard-charts'
 import { MonthlyChangeChart } from '@/components/monthly-change-chart'
 import { DataReportLauncher } from '@/components/data-report-modal'
 import { computeCertSocialStats } from '@/lib/cert-social-stats'
-import { CHANGE_TYPES, computeMonthlyChange, reconstructTotals } from '@/lib/change-log-stats'
+import { CHANGE_TYPES, computeMonthlyChange, reconstructTotals, todayYMD } from '@/lib/change-log-stats'
 import { Sparkline } from '@/components/sparkline'
 import { computeExamStats } from '@/lib/exam-stats'
-import { ArrowUpRight, CircleAlert, FileCheck2, ShieldCheck, Users } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, FileCheck2, ShieldCheck, Users, ArrowLeftRight, ClipboardList, CalendarDays, ChevronRight } from 'lucide-react'
 
 export default async function DashboardPage() {
   if (!await getSession()) redirect('/login')
@@ -28,7 +30,9 @@ export default async function DashboardPage() {
     )
   }
 
-  const [people, certs, exams, inspections, legalCases] = await Promise.all([
+  const nowDate = new Date()
+  const now = nowDate.getFullYear()
+  const [people, certs, exams, inspections, transfers, legalCases] = await Promise.all([
     prisma.person.findMany({
       where: { accountId: account, deletedAt: null },
       select: { idCard: true, birthYear: true, socialSecurity: true, orgName: true },
@@ -43,15 +47,21 @@ export default async function DashboardPage() {
       select: { isPassed: true, certType: true, personId: true, certLinked: true, regDate: true },
     }),
     prisma.safetyInspection.findMany({ where: { accountId: account }, select: { projectName: true, inspectionDate: true } }),
+    prisma.transferPlan.findMany({ where: { accountId: account, status: 'pending' }, select: { plannedDate: true } }),
     prisma.legalCase.findMany({ where: { accountId: account }, select: { businessCategory: true, hearingDate: true } }),
   ])
-  const businessStats = computeBusinessYearStats(inspections, legalCases, String(new Date().getFullYear()))
+  const today = todayYMD(nowDate)
+  const overdue = transfers.filter(p => p.plannedDate && p.plannedDate < today).length
+  const businessStats = computeBusinessYearStats(inspections, legalCases, String(now))
   // 考试情况（报名 / 通过率 / 按类别 / 待准入人员库）
   const examStats = computeExamStats(exams)
 
-  const { counts, rows } = expiryList(certs)
+  const { counts, rows } = expiryList(certs, nowDate)
   const { expired, urgent, warning } = counts
-  const alertCerts = rows.filter(row => row.status !== 'ok')
+  const alertCerts = rows.flatMap(({cert, days, status}) => status === 'ok' ? [] : [{
+    id: cert.id, certNo: cert.certNo, certType: cert.certType, expiryDate: cert.expiryDate, days, status,
+    personId: cert.person.id, name: cert.person.name, orgName: cert.person.orgName, manager: cert.person.manager,
+  }])
   const alertN = alertCerts.length
 
   const socialMap = new Map<string, number>()
@@ -62,7 +72,6 @@ export default async function DashboardPage() {
   const socialData = Array.from(socialMap, ([name, value]) => ({ name, value }))
     .sort((a, b) => b.value - a.value)
 
-  const now = new Date().getFullYear()
   const ageBuckets = { '30岁以下': 0, '31-40岁': 0, '41-50岁': 0, '51-60岁': 0, '60岁以上': 0, '未知': 0 }
   for (const p of people) {
     const age = getAge(p.idCard, p.birthYear)
@@ -81,7 +90,6 @@ export default async function DashboardPage() {
   const certSocial = computeCertSocialStats(certs)
 
   // 每月新增 / 减少证件（近 12 个月，含当月）—— 仅取窗口内的相关行，减少 IO
-  const nowDate = new Date()
   const sinceDate = new Date(nowDate.getFullYear(), nowDate.getMonth() - 11, 1)
   const sinceStr = `${sinceDate.getFullYear()}-${String(sinceDate.getMonth() + 1).padStart(2, '0')}-01`
   const monthlyRows = await prisma.changeLog.findMany({
@@ -103,19 +111,14 @@ export default async function DashboardPage() {
   const peopleTrend = reconstructTotals(people.length, peopleMonthly)
   const orgCount = new Set(people.map(p => p.orgName).filter(Boolean)).size
 
-  const segs = [
-    { key: 'expired', label: '已过期', n: expired },
-    { key: 'urgent', label: '30 天内', n: urgent },
-    { key: 'warning', label: '31–90 天内', n: warning },
-  ]
-
   return (
     <div className="overview-page">
       <div className="page-header overview-header">
-        <div className="flex-1">
-          <h1>总览看板</h1>
-          <p>{account} · 人员与证件运行概况</p>
-        </div>
+        <h1>总览看板</h1>
+        <time dateTime={today}>
+          <CalendarDays size={15} aria-hidden />
+          {nowDate.toLocaleDateString('zh-CN', {year:'numeric', month:'long', day:'numeric', weekday:'long'})}
+        </time>
         <DataReportLauncher />
       </div>
 
@@ -123,18 +126,20 @@ export default async function DashboardPage() {
         <Link href="/personnel" className="overview-metric">
           <div className="metric-label"><FileCheck2 size={17} aria-hidden="true" />证件总数</div>
           <div className="metric-number">{certs.length}<span>本</span></div>
-          <div className="metric-foot"><span>本月 <b>+{thisMonth.added}</b> / −{thisMonth.removed}</span><Sparkline values={certTrend} width={88} height={24} color="#0071e3" label="近 12 个月证件总数趋势" /></div>
+          <div className="metric-foot"><span>本月 <b>+{thisMonth.added}</b> / −{thisMonth.removed}</span><Sparkline values={certTrend} width={88} height={24} color="#006f72" label="近 12 个月证件总数趋势" /></div>
         </Link>
         <Link href="/personnel" className="overview-metric">
           <div className="metric-label"><Users size={17} aria-hidden="true" />在册人员</div>
           <div className="metric-number">{people.length}<span>人</span></div>
-          <div className="metric-foot"><span>{orgCount} 个建制 · 人均 {people.length ? (certs.length / people.length).toFixed(1) : 0} 证</span><Sparkline values={peopleTrend} width={60} height={24} color="#98989d" label="近 12 个月员工数趋势" /></div>
+          <div className="metric-foot"><span>{orgCount} 个建制 · 人均 {people.length ? (certs.length / people.length).toFixed(1) : 0} 证</span><Sparkline values={peopleTrend} width={60} height={24} color="#527a95" label="近 12 个月员工数趋势" /></div>
         </Link>
-        <div className="overview-metric">
+        <a href="#coverage" className="overview-metric">
           <div className="metric-label"><ShieldCheck size={17} aria-hidden="true" />证件参保率</div>
           <div className="metric-number">{certSocial.paidPct.toFixed(1)}<span>%</span></div>
-          <div className="metric-foot"><span>{certSocial.paid} / {certSocial.total} 本已缴社保</span></div>
-        </div>
+          <div className="metric-foot"><span>{certSocial.paid} / {certSocial.total} 本已缴社保</span>
+            <span className="metric-gauge" aria-hidden><i style={{width: certSocial.paidPct + '%'}} /></span>
+          </div>
+        </a>
         <Link href="/alerts" className="overview-metric">
           <div className="metric-label"><CircleAlert size={17} aria-hidden="true" />需关注证件</div>
           <div className={`metric-number ${alertN > 0 ? 'metric-attention' : ''}`}>{alertN}<span>本</span></div>
@@ -142,33 +147,31 @@ export default async function DashboardPage() {
         </Link>
       </section>
 
-      <section className="duty-queue" id="queue" aria-labelledby="queue-title">
-        <header className="duty-heading"><div><h2 id="queue-title">证件关注清单</h2><p>已过期及未来 90 天内到期的证件</p></div><Link className="duty-action" href="/alerts">全部预警 <ArrowUpRight size={16} /></Link></header>
-        <div className="duty-status">{segs.map((segment,i)=><Link key={segment.key} href={`/alerts?status=${segment.key}`}><i className={`attention-dot attention-dot-${i}`} />{segment.label}{i ? '到期' : ''}<b>{segment.n}</b></Link>)}</div>
-        {alertCerts.length ? <div className="duty-scroll" tabIndex={0} aria-label="按到期日期排序的证件"><table className="duty-table">
-          <thead><tr>{['姓名 / 归属建制','证件类别 / 编号','到期日期','状态','剩余天数'].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{alertCerts.map(({ cert, days, status }) => {
-            return <tr key={cert.id}><td><Link href={`/personnel/${cert.person.id}`}>{cert.person.name}</Link><small>{cert.person.orgName || '—'}{cert.person.manager && ' · ' + cert.person.manager}</small></td><td>{cert.certType || '—'}<small>{cert.certNo || '—'}</small></td><td>{cert.expiryDate}</td><td><span className={`badge ${status === 'expired' ? 'badge-red' : status === 'urgent' ? 'badge-orange' : 'badge-amber'}`}>{statusLabel[status]}</span></td><td>{remainingText(days)}</td></tr>
-          })}</tbody></table></div> : <div className="empty-overview"><ShieldCheck size={28}/><h3>当前没有需要关注的证件</h3></div>}
-      </section>
-
-      <BusinessYearSummary stats={businessStats} currentYear={String(now)} />
-
-      <div className="overview-primary-grid">
-        <section className="overview-trend-panel card-elevated">
-          <MonthlyChangeChart data={monthly} embedded />
-        </section>
-        <section className="overview-attention card-elevated" aria-labelledby="attention-heading">
-          <div className="panel-heading"><h2 id="attention-heading">考试人员准入</h2></div>
-          <Link href={examStats.pendingAdmission ? '/exams?filter=待准入' : '/exams'} className="admission-row">
-            <span className="admission-icon"><Users size={18} aria-hidden="true" /></span>
-            <span><b>考试人员准入</b><small>{examStats.pendingAdmission ? `${examStats.pendingAdmission} 名通过人员待入库` : '暂无待准入人员'}</small></span><ArrowUpRight size={16} aria-hidden="true" />
-          </Link>
-        </section>
+      <div className="overview-work">
+        <ExpiryQueue rows={alertCerts} overview />
+        <div className="overview-side">
+          <section className="overview-todos card-elevated">
+            <h2>待办事项</h2>
+            <Link href={examStats.pendingAdmission ? '/exams?filter=待准入' : '/exams'}>
+              <ClipboardList size={18} aria-hidden />
+              <span>考试人员准入</span><b>{examStats.pendingAdmission}</b>人<ChevronRight size={15} aria-hidden />
+            </Link>
+            <Link href="/transfers">
+              <ArrowLeftRight size={18} aria-hidden />
+              <span>转入转出登记{overdue > 0 && <small>已超期 {overdue} 条</small>}</span>
+              <b>{transfers.length}</b>条<ChevronRight size={15} aria-hidden />
+            </Link>
+          </section>
+          <BusinessYearSummary stats={businessStats} currentYear={String(now)} />
+        </div>
       </div>
 
+      <section className="overview-trend-panel card-elevated">
+        <MonthlyChangeChart data={monthly} embedded />
+      </section>
+
       <div className="overview-details-grid">
-        <section className="card-elevated overview-table-panel">
+        <section className="card-elevated overview-table-panel" id="coverage">
           <div className="panel-heading"><div><h2>证件与社保</h2><p>按证件类别查看社保覆盖情况</p></div><span className="panel-pill">{certSocial.paidPct.toFixed(1)}% 已参保</span></div>
           <div className="overflow-x-auto">
             <AlignedTable columns={['证件类别','证件总数','已缴社保','参保率']} className="table-premium w-full"><caption className="sr-only">当前账套按证件类别统计的社保缴纳情况</caption>
