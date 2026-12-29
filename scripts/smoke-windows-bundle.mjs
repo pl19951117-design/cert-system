@@ -10,12 +10,24 @@ import { randomBytes } from 'node:crypto'
 assert.equal(process.platform, 'win32', 'This check needs a Windows build')
 const bundle = path.resolve('release/win-unpacked')
 const resources = path.join(bundle, 'resources')
-const standalone = path.join(resources, 'standalone')
 const executable = fs.readdirSync(bundle).find(name => name.endsWith('.exe'))
 assert.ok(executable, 'Packaged Electron executable missing')
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cert-system-smoke-'))
 const database = path.join(temporary, 'smoke.db')
-fs.copyFileSync(path.join(resources, 'template.db'), database)
+// Start outside the checkout so a missing runtime dependency cannot resolve
+// through the development node_modules higher up the directory tree.
+const standalone = path.join(temporary, 'standalone')
+try {
+  fs.cpSync(path.join(resources, 'standalone'), standalone, { recursive: true })
+  fs.copyFileSync(path.join(resources, 'template.db'), database)
+  const locked = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')).packages['node_modules/next'].version
+  const bundled = JSON.parse(fs.readFileSync(path.join(standalone, 'node_modules/next/package.json'), 'utf8')).version
+  assert.equal(bundled, locked, 'Bundled Next.js differs from lockfile')
+  console.log('Checking standalone Next.js ' + bundled)
+} catch (error) {
+  fs.rmSync(temporary, { recursive: true, force: true })
+  throw error
+}
 const server = spawn(path.join(bundle, executable), [path.join(standalone, 'server.js')], {
   cwd: standalone,
   env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ELECTRON: '1', NODE_ENV: 'production',
@@ -46,7 +58,20 @@ try {
     await new Promise(resolve => setTimeout(resolve, 500))
   }
   assert.ok(ready, `Packaged server failed to start: ${logs}`)
+  const loginPage = await (await request('/login')).text()
+  const assets = [...loginPage.matchAll(/(?:href|src)="(\/_next\/static\/[^"]+)"/g)].map(match => match[1])
+  for (const [suffix, mime] of [['.css', /text\/css/], ['.js', /javascript/]]) {
+    const asset = assets.find(url => url.split('?')[0].endsWith(suffix))
+    assert.ok(asset, 'Login page did not reference ' + suffix)
+    const response = await fetch(base + asset, { signal: AbortSignal.timeout(15000), redirect: 'manual' })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type') || '', mime)
+    assert.ok((await response.arrayBuffer()).byteLength > 0)
+  }
   const login = await request('/api/auth/login', json({ username: 'admin', password: 'admin123' }))
+  const loginCookie = login.headers.get('set-cookie') || ''
+  assert.match(loginCookie, /;\s*HttpOnly\b/i)
+  assert.doesNotMatch(loginCookie, /;\s*Secure\b/i, 'Desktop loopback uses HTTP')
   cookie = login.headers.get('set-cookie')?.split(';')[0] || ''
   assert.ok(cookie.startsWith('cert-session='), 'Login session missing')
   await request('/api/admin/accounts', json({ id: 'smoke', displayName: 'Temporary test account' }))
