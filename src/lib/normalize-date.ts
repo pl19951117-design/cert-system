@@ -12,7 +12,7 @@
 function format(y: number, m: number, d: number): string | null {
   if (!Number.isInteger(y) || y < 1900 || y > 3000) return null
   if (!Number.isInteger(m) || m < 1 || m > 12) return null
-  if (!Number.isInteger(d) || d < 1 || d > 31) return null
+  if (!Number.isInteger(d) || d < 1 || d > new Date(Date.UTC(y, m, 0)).getUTCDate()) return null
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
@@ -65,4 +65,13 @@ export function normalizeDate(input: unknown): string | null {
   if (m) return format(Number(m[1]), Number(m[2]), Number(m[3]))
 
   return null
+}
+
+/** 延期三年，闰日到期的证件取目标年二月最后一天。 */
+export function extendExpiry(value: string): string | null {
+  const normalized = normalizeDate(value)
+  if (!normalized) return null
+  const [year, month, day] = normalized.split('-').map(Number)
+  const lastDay = new Date(Date.UTC(year + 3, month, 0)).getUTCDate()
+  return format(year + 3, month, Math.min(day, lastDay))
 }

@@ -5,6 +5,7 @@
 // - 人员库里已有同身份证号或同名的人时给出提示，可改为「关联到此人」，避免重复建档
 
 import { useId, useMemo, useState } from 'react'
+import { accountFetch } from '@/lib/api'
 import { Modal } from '@/components/Modal'
 import { toast } from '@/components/toast'
 
@@ -83,9 +84,9 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
   const managers = useMemo(() => uniq(people.map(p => p.manager)), [people])
 
   // 前端预判重复：身份证号完全一致（强提示）/ 同名（弱提示）
-  const idCard = person.idCard.trim()
+  const idCard = person.idCard.trim().toUpperCase()
   const name = person.name.trim()
-  const idMatch = idCard ? people.find(p => (p.idCard || '').trim() === idCard) ?? null : null
+  const idMatch = idCard ? people.find(p => (p.idCard || '').trim().toUpperCase() === idCard) ?? null : null
   const dupPerson = serverDup ?? idMatch
   const nameMatches = dupPerson ? [] : people.filter(p => p.name.trim() === name && name)
 
@@ -96,7 +97,7 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
   async function post(body: unknown): Promise<boolean> {
     setSaving(true); setErr('')
     try {
-      const res = await fetch(`/api/exams/${exam.id}/admit`, {
+      const res = await accountFetch(`/api/exams/${exam.id}/admit`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       })
       if (res.ok) return true

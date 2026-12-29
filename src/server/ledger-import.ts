@@ -19,9 +19,32 @@ export function importLedger(kind: BusinessKind) {
       try { validateChoices(kind, result.data) } catch { throw httpErrors.badRequest(`第 ${line} 行选项无效，请参照模板填写`) }
       return result.data
     })
-    await prisma.$transaction(rows.map(row => kind === 'safety-inspections'
-      ? prisma.safetyInspection.create({ data: { accountId, ...safetySchema.parse(row) } })
-      : prisma.legalCase.create({ data: { accountId, ...legalSchema.parse(row) } })))
-    return ok({ imported: rows.length })
+    const skippedRows = await prisma.$transaction(async tx => {
+      // Project names and case numbers can recur. Only skip identical importable fields.
+      const keys = Object.keys(kind === 'safety-inspections' ? safetySchema.shape : legalSchema.shape)
+      const signature = (row: Record<string, unknown>) => JSON.stringify(keys.map(key => row[key] ?? null))
+      const existing = kind === 'safety-inspections'
+        ? await tx.safetyInspection.findMany({ where: { accountId, projectName: { in: rows.map(row => safetySchema.parse(row).projectName) } } })
+        : await tx.legalCase.findMany({ where: { accountId, caseNo: { in: rows.map(row => legalSchema.parse(row).caseNo) } } })
+      const seen = new Set(existing.map(signature))
+      const duplicates: number[] = []
+      const pending = rows.filter((row, i) => {
+        const key = signature(row)
+        if (seen.has(key)) {
+          duplicates.push(Number(parsed.data.rows[i]._row) || i + 2)
+          return false
+        }
+        seen.add(key)
+        return true
+      })
+      if (!pending.length) return duplicates
+      if (kind === 'safety-inspections') {
+        await tx.safetyInspection.createMany({ data: pending.map(row => ({ accountId, ...safetySchema.parse(row) })) })
+      } else {
+        await tx.legalCase.createMany({ data: pending.map(row => ({ accountId, ...legalSchema.parse(row) })) })
+      }
+      return duplicates
+    })
+    return ok({ imported: rows.length - skippedRows.length, skipped: skippedRows.length, skippedRows })
   })
 }

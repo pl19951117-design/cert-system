@@ -11,10 +11,10 @@ export async function POST(req: NextRequest) {
   const { fileName, path: extPath } = body as { fileName?: string; path?: string }
 
   let r: { ok: boolean; error?: string }
-  if (extPath) {
+  if (typeof extPath === 'string' && extPath) {
     r = await stageRestoreFromPath(extPath)
-  } else if (fileName) {
-    r = stageRestore(fileName)
+  } else if (typeof fileName === 'string' && fileName) {
+    r = await stageRestore(fileName)
   } else {
     return NextResponse.json({ error: '未指定备份文件' }, { status: 400 })
   }

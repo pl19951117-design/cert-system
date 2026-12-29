@@ -53,6 +53,9 @@ export const PUT = route<Params>({ roles: SUPERADMIN_ONLY, requireAccount: false
     data.lockoutUntil = null
   }
 
+  if (input.password !== undefined || willDisable || (input.role !== undefined && input.role !== target.role)) {
+    data.sessionVersion = { increment: 1 }
+  }
   const updated = await prisma.user.update({
     where: { id },
     data,

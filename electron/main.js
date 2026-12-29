@@ -137,62 +137,7 @@ function addFirewallRule() {
   })
 }
 
-function stamp() {
-  const d = new Date()
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
-}
-
-function isSqlite(fp) {
-  try {
-    const fd = fs.openSync(fp, 'r')
-    const buf = Buffer.alloc(16)
-    fs.readSync(fd, buf, 0, 16, 0)
-    fs.closeSync(fd)
-    return buf.toString('utf8', 0, 15) === 'SQLite format 3'
-  } catch {
-    return false
-  }
-}
-
-// 启动时落地一次待恢复：先把当前库安全备份，再用所选备份覆盖；
-// 若是完整备份(zip)，还会同时落地附件目录。
-function applyPendingRestore(userData, dbPath) {
-  const marker = path.join(userData, 'pending-restore.json')
-  if (!fs.existsSync(marker)) return
-  try {
-    const { source, attachmentsStaging } = JSON.parse(fs.readFileSync(marker, 'utf8'))
-    if (source && fs.existsSync(source) && isSqlite(source)) {
-      if (fs.existsSync(dbPath)) {
-        const backupsDir = path.join(userData, 'backups')
-        fs.mkdirSync(backupsDir, { recursive: true })
-        fs.copyFileSync(dbPath, path.join(backupsDir, `pre-restore-${stamp()}.db`))
-      }
-      fs.copyFileSync(source, dbPath)
-      // 清掉旧的 WAL/SHM，避免与新库混用导致损坏
-      for (const ext of ['-wal', '-shm']) {
-        try { fs.rmSync(dbPath + ext, { force: true }) } catch { /* ignore */ }
-      }
-
-      // 完整恢复：用暂存的附件目录替换现有附件（旧附件改名保留一份）
-      if (attachmentsStaging && fs.existsSync(attachmentsStaging)) {
-        const attDir = path.join(userData, 'attachments')
-        const bak = path.join(userData, 'attachments-prerestore')
-        try { fs.rmSync(bak, { recursive: true, force: true }) } catch { /* ignore */ }
-        if (fs.existsSync(attDir)) {
-          try { fs.renameSync(attDir, bak) } catch { /* ignore */ }
-        }
-        fs.renameSync(attachmentsStaging, attDir)
-      }
-    }
-  } catch (e) {
-    dialog.showErrorBox('恢复失败', String((e && e.stack) || e))
-  } finally {
-    try { fs.rmSync(marker, { force: true }) } catch { /* ignore */ }
-    // 清理可能残留的暂存
-    try { fs.rmSync(path.join(userData, 'pending-restore.db'), { force: true }) } catch { /* ignore */ }
-  }
-}
+const { applyPendingRestore } = require('./restore')
 
 function startServer({ serverJs, standaloneDir, dbPath, logPath, userData }) {
   if (!fs.existsSync(serverJs)) {
@@ -414,8 +359,9 @@ if (!gotLock) {
     try {
       ensureDatabase(paths.dbPath, paths.templateDbPath)
       mlog('ensureDatabase ok')
-      applyPendingRestore(paths.userData, paths.dbPath)
-      mlog('applyPendingRestore ok')
+      const restoreError = applyPendingRestore(paths.userData, paths.dbPath)
+      if (restoreError) dialog.showErrorBox('恢复未完成，已保留原数据', restoreError)
+      else mlog('applyPendingRestore ok')
       // 先启动服务，使其冷启动与窗口/渲染进程初始化并行进行
       startServer(paths)
       mlog('startServer 调用完成')

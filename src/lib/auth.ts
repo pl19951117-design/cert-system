@@ -1,4 +1,5 @@
 import { SignJWT, jwtVerify } from 'jose'
+import { cache } from 'react'
 import { cookies } from 'next/headers'
 import { NextRequest } from 'next/server'
 import crypto from 'crypto'
@@ -31,33 +32,45 @@ export type SessionUser = {
   displayName: string
 }
 
-export async function signToken(payload: SessionUser) {
-  return new SignJWT(payload as unknown as Record<string, unknown>)
+export async function signToken(payload: SessionUser, sessionVersion = 0) {
+  return new SignJWT({ ...payload, sessionVersion })
     .setProtectedHeader({ alg: 'HS256' })
     .setExpirationTime('24h')
     .sign(getSecret())
 }
 
-export async function verifyToken(token: string): Promise<SessionUser | null> {
+async function verifyToken(token: string) {
   try {
     const { payload } = await jwtVerify(token, getSecret())
-    return payload as unknown as SessionUser
+    return payload
   } catch {
     return null
   }
 }
 
-export async function getSession(): Promise<SessionUser | null> {
-  const store = await cookies()
-  const token = store.get(COOKIE)?.value
-  if (!token) return null
-  return verifyToken(token)
+// The proxy only checks the signature. Data access always rechecks the live user.
+export async function hasSignedCookie(req: NextRequest) {
+  const token = req.cookies.get(COOKIE)?.value
+  return !!token && !!(await verifyToken(token))
 }
 
-export async function getSessionFromRequest(req: NextRequest): Promise<SessionUser | null> {
-  const token = req.cookies.get(COOKIE)?.value
+async function currentSession(token?: string): Promise<SessionUser | null> {
   if (!token) return null
-  return verifyToken(token)
+  const payload = await verifyToken(token)
+  if (!payload || typeof payload.userId !== 'number' || !Number.isSafeInteger(payload.userId)) return null
+  const { prisma } = await import('@/lib/prisma')
+  const user = await prisma.user.findUnique({
+    where: { id: payload.userId },
+    select: { id: true, username: true, displayName: true, role: true, isActive: true, sessionVersion: true },
+  })
+  if (!user?.isActive || user.username !== payload.username || user.sessionVersion !== payload.sessionVersion) return null
+  return { userId: user.id, username: user.username, displayName: user.displayName, role: user.role }
+}
+
+export const getSession = cache(async () => currentSession((await cookies()).get(COOKIE)?.value))
+
+export function getSessionFromRequest(req: NextRequest) {
+  return currentSession(req.cookies.get(COOKIE)?.value)
 }
 
 export function hashPassword(password: string): string {
@@ -88,15 +101,33 @@ export function decodeAccountCookie(raw: string | undefined): string {
   }
 }
 
-export async function getAccountId(req: NextRequest): Promise<string> {
+export async function accountContext(rawCookie?: string) {
   const { prisma } = await import('@/lib/prisma')
-  const fromCookie = decodeAccountCookie(req.cookies.get('cert-account')?.value)
-  if (fromCookie) {
-    const exists = await prisma.account.findUnique({ where: { id: fromCookie }, select: { id: true } })
-    if (exists) return fromCookie
-  }
-  const first = await prisma.account.findFirst({ orderBy: { createdAt: 'asc' }, select: { id: true } })
-  return first?.id ?? ''
+  const accounts = await prisma.account.findMany({
+    select: { id: true },
+    orderBy: [{ sortOrder: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }, { id: 'asc' }],
+  })
+  const accountIds = accounts.map(row => row.id)
+  const saved = decodeAccountCookie(rawCookie)
+  const account = accountIds.includes(saved) ? saved : accountIds[0] ?? ''
+  return { account, accountIds }
+}
+
+export const getDashboardAccounts = cache(async () =>
+  accountContext((await cookies()).get('cert-account')?.value)
+)
+
+export async function getAccountId(req: NextRequest): Promise<string> {
+  const raw = req.cookies.get('cert-account')?.value
+  const saved = decodeAccountCookie(raw)
+  const { prisma } = await import('@/lib/prisma')
+  const selected = saved && await prisma.account.findUnique({ where: { id: saved }, select: { id: true } })
+  const account = selected ? selected.id : (await accountContext()).account
+  const expected = req.headers.get('x-ledger-account')
+  if (expected && decodeAccountCookie(expected) !== account) return ''
+  // A removed account must not redirect a pending write to another company.
+  if (raw && saved !== account && !['GET', 'HEAD'].includes(req.method)) return ''
+  return account
 }
 
 const IS_ELECTRON = process.env.ELECTRON === '1'

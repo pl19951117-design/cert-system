@@ -12,8 +12,8 @@ const MAX_SIZE = 20 * 1024 * 1024 // 20MB
 
 /** 账套隔离：确认人员属于当前账套，返回 true/false */
 async function personInAccount(personId: number, accountId: string): Promise<boolean> {
-  if (!accountId) return false
-  const p = await prisma.person.findFirst({ where: { id: personId, accountId }, select: { id: true } })
+  if (!accountId || !Number.isSafeInteger(personId) || personId < 1) return false
+  const p = await prisma.person.findFirst({ where: { id: personId, accountId, deletedAt: null }, select: { id: true } })
   return !!p
 }
 
@@ -41,35 +41,47 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   const { id } = await params
   const accountId = await getAccountId(req)
   if (!await personInAccount(Number(id), accountId)) return NextResponse.json({ error: '人员不存在' }, { status: 404 })
-  const form = await req.formData()
+  if (Number(req.headers.get('content-length')) > MAX_SIZE + 65536)
+    return NextResponse.json({ error: '文件过大（上限 20MB）' }, { status: 400 })
+  const form = await req.formData().catch(() => null)
+  if (!form) return NextResponse.json({ error: '附件格式无效' }, { status: 400 })
   const file = form.get('file')
   const certIdRaw = form.get('certId')
 
-  if (!file || typeof file === 'string') {
+  if (!file || typeof file === 'string' || !file.size) {
     return NextResponse.json({ error: '未选择文件' }, { status: 400 })
   }
   if (file.size > MAX_SIZE) {
     return NextResponse.json({ error: '文件过大（上限 20MB）' }, { status: 400 })
   }
 
-  const bytes = Buffer.from(await file.arrayBuffer())
-  const certId = certIdRaw && typeof certIdRaw === 'string' && certIdRaw !== '' ? Number(certIdRaw) : null
+  const certId = certIdRaw === null || certIdRaw === '' ? null : Number(certIdRaw)
+  if (certId !== null && (!Number.isSafeInteger(certId) || certId <= 0))
+    return NextResponse.json({ error: '证件编号无效' }, { status: 400 })
 
-  // 写入磁盘，数据库只存文件名（基名）
   const ext = extOf(file.name)
   const diskName = `att-${crypto.randomUUID()}${ext ? '.' + ext : ''}`
-  fs.writeFileSync(path.join(getAttachmentsDir(), diskName), bytes)
-
-  const attachment = await prisma.attachment.create({
-    data: {
-      personId: Number(id),
-      certId,
-      fileName: file.name,
-      filePath: diskName,
-      fileSize: bytes.length,
-      mimeType: mimeOf(file.name),
-    },
-    select: { id: true, certId: true, fileName: true, uploadTime: true },
-  })
-  return NextResponse.json(attachment)
+  const target = path.join(getAttachmentsDir(), diskName)
+  let committed = false
+  try {
+    await fs.promises.writeFile(target, Buffer.from(await file.arrayBuffer()), { flag: 'wx' })
+    const attachment = await prisma.$transaction(async tx => {
+      const personId = Number(id)
+      const person = await tx.person.findFirst({
+        where: { id: personId, accountId, deletedAt: null,
+          ...(certId !== null && { certificates: { some: { id: certId, deletedAt: null } } }) },
+        select: { id: true },
+      })
+      if (!person) return null
+      return tx.attachment.create({
+        data: { personId, certId, fileName: file.name, filePath: diskName, fileSize: file.size, mimeType: mimeOf(file.name) },
+        select: { id: true, certId: true, fileName: true, uploadTime: true },
+      })
+    })
+    if (!attachment) return NextResponse.json({ error: '人员或关联证件不存在' }, { status: 404 })
+    committed = true
+    return NextResponse.json(attachment)
+  } finally {
+    if (!committed) await fs.promises.rm(target, { force: true })
+  }
 }

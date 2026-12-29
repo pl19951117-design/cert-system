@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import * as XLSX from 'xlsx'
+import { parseLedgerSheet } from '../ledger-excel'
 import {
   buildEducationExportRows, buildEducationRows, buildEducationSummaryRows, computeEducationStats,
   defaultEduYear, EMPTY_EDU_FILTER, filterEducationRows, groupEducationRows,
@@ -100,12 +102,17 @@ describe('computeEducationStats / groupEducationRows', () => {
 })
 
 describe('导出', () => {
-  it('名单行：状态文字、序号、有效期变更写进备注', () => {
+  it('有效期提示与用户备注独立，导出后回导不会把提示写入备注', () => {
     const rows = buildEducationRows([P(1, '一分队', [C(11, 'B', '2027-03-01'), C(12, 'A', '2030-01-01')])],
-      [R(11, true, '2027-02-01', '线上'), R(12, true)], 2027)
+      [R(11, true, '2027-02-01', '线上'), R(12, true, null, '线下培训')], 2027)
     const out = buildEducationExportRows(rows)
-    expect(out[0]).toMatchObject({ '序号': 1, '证件类别': 'A', '继续教育': '已参加', '备注': '有效期已变更' })
-    expect(out[1]).toMatchObject({ '序号': 2, '证件类别': 'B', '参加日期': '2027-02-01', '备注': '线上' })
+    expect(out[0]).toMatchObject({ '序号': 1, '证件类别': 'A', '继续教育': '已参加', '备注': '线下培训', '系统提示': '有效期已变更' })
+    expect(out[1]).toMatchObject({ '序号': 2, '证件类别': 'B', '参加日期': '2027-02-01', '备注': '线上', '系统提示': '' })
+    const book = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(out), '继续教育名单')
+    const bytes = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })
+    const imported = parseLedgerSheet('education', XLSX.read(bytes))
+    expect(imported.map(row => row.note)).toEqual(['线下培训', '线上'])
   })
 
   it('汇总行：按类别 + 合计', () => {

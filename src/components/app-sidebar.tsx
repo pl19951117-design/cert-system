@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -78,6 +78,15 @@ export function AppSidebar({ user, account, accounts, pendingTransfers = 0 }: Pr
   const compact = collapsed || narrow
   const [loggingOut, setLoggingOut] = useState(false)
   const roleLabel = user.role === 'super_admin' ? '超级管理员' : user.role === 'editor' ? '编辑员' : '查看员'
+
+  // 仅在首次进入或上次使用的账套已被删除时固定当前选择，保留其他标签页的新选择。
+  useEffect(() => {
+    if (!account) return
+    const saved = document.cookie.split('; ').find(entry => entry.startsWith('cert-account='))?.slice('cert-account='.length)
+    if (!saved || !accounts.some(id => encodeURIComponent(id) === saved)) {
+      document.cookie = `cert-account=${encodeURIComponent(account)}; path=/`
+    }
+  }, [account, accounts])
 
   function toggleCollapsed() {
     const next = !getSidebarCollapsed()

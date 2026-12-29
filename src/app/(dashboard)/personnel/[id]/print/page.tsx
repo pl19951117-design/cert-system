@@ -4,7 +4,7 @@ import { AlignedTable } from '@/components/aligned-table'
 
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { differenceInDays, parseISO } from 'date-fns'
+import { certExpiry, statusLabel } from '@/lib/cert-status'
 import { getJSON } from '@/lib/api'
 
 type Cert = {
@@ -27,12 +27,10 @@ function getAge(idCard: string | null, birthYear: number | null): string {
 }
 
 function statusText(expiry: string | null): { label: string; color: string } {
-  if (!expiry) return { label: '无日期', color: '#94a3b8' }
-  const d = differenceInDays(parseISO(expiry), new Date())
-  if (d < 0) return { label: '已过期', color: '#dc2626' }
-  if (d <= 30) return { label: '紧急', color: '#ea580c' }
-  if (d <= 90) return { label: '预警', color: '#d97706' }
-  return { label: '正常', color: '#16a34a' }
+  const { days, status } = certExpiry(expiry)
+  if (status === 'none') return { label: '无日期', color: '#94a3b8' }
+  const colors = { expired: '#dc2626', urgent: '#ea580c', warning: '#d97706', ok: '#16a34a' }
+  return { label: days === 0 ? '今天到期' : statusLabel[status], color: colors[status] }
 }
 
 export default function PersonPrintPage() {

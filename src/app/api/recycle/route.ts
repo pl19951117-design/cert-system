@@ -37,30 +37,34 @@ export async function POST(req: NextRequest) {
   if (!action || !type || !id) return NextResponse.json({ error: '参数不完整' }, { status: 400 })
 
   if (type === 'person') {
-    const person = await prisma.person.findFirst({ where: { id: Number(id), accountId } })
+    const person = await prisma.person.findFirst({ where: { id: Number(id), accountId, deletedAt: { not: null } } })
     if (!person) return NextResponse.json({ error: '记录不存在' }, { status: 404 })
 
     if (action === 'restore') {
       await prisma.person.update({ where: { id: person.id }, data: { deletedAt: null } })
       await logOp(session, '恢复人员', `${person.name}(#${person.id})`)
     } else if (action === 'purge') {
-      // 彻底删除：先删磁盘附件，再删人员（级联删除证件与附件记录）
+      // 先提交数据库删除，再清理文件，避免数据回滚时附件丢失。
       const atts = await prisma.attachment.findMany({ where: { personId: person.id }, select: { filePath: true } })
+      const removed = await prisma.person.deleteMany({ where: { id: person.id, accountId, deletedAt: person.deletedAt } })
+      if (!removed.count) return NextResponse.json({ error: '人员已变更，请刷新' }, { status: 409 })
       for (const a of atts) if (a.filePath) { try { rmSync(attachmentFsPath(a.filePath), { force: true }) } catch { /* ignore */ } }
-      await prisma.person.delete({ where: { id: person.id } })
       await logOp(session, '彻底删除人员', `${person.name}(#${person.id})`)
     } else {
       return NextResponse.json({ error: '未知操作' }, { status: 400 })
     }
   } else if (type === 'cert') {
-    const cert = await prisma.certificate.findFirst({ where: { id: Number(id), person: { accountId } } })
+    const cert = await prisma.certificate.findFirst({ where: { id: Number(id), deletedAt: { not: null }, person: { accountId, deletedAt: null } } })
     if (!cert) return NextResponse.json({ error: '记录不存在' }, { status: 404 })
 
     if (action === 'restore') {
       await prisma.certificate.update({ where: { id: cert.id }, data: { deletedAt: null } })
       await logOp(session, '恢复证件', `${cert.certType || '证件'}(#${cert.id})`)
     } else if (action === 'purge') {
-      await prisma.certificate.delete({ where: { id: cert.id } })
+      const removed = await prisma.certificate.deleteMany({
+        where: { id: cert.id, deletedAt: cert.deletedAt, person: { accountId, deletedAt: null } },
+      })
+      if (!removed.count) return NextResponse.json({ error: '证件已变更，请刷新' }, { status: 409 })
       await logOp(session, '彻底删除证件', `${cert.certType || '证件'}(#${cert.id})`)
     } else {
       return NextResponse.json({ error: '未知操作' }, { status: 400 })

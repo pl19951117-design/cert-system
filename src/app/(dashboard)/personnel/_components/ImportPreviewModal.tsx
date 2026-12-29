@@ -5,17 +5,8 @@ import { useState } from 'react'
 import { Modal } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { toast } from '@/components/toast'
-import { personnelApi, type ImportMode, type ImportRow } from '@/lib/personnel/api'
-
-export type ImportPreviewData = {
-  rows: ImportRow[]
-  total: number
-  newCount: number
-  existCount: number
-  invalidId: number
-  noName: number
-  sample: { row: number; name: string; idCard: string; status: string; issue: string }[]
-}
+import { personnelApi, type ImportMode } from '@/lib/personnel/api'
+import type { ImportPreviewData } from '@/lib/personnel/import'
 
 export type ImportPreviewModalProps = {
   preview: ImportPreviewData
@@ -37,7 +28,8 @@ export function ImportPreviewModal({ preview, onClose, onComplete }: ImportPrevi
     setImporting(true)
     try {
       const d = await personnelApi.importBatch(preview.rows, mode)
-      const msg = `新增 ${d.created} · 更新 ${d.updated} · 追加 ${d.appended} · 跳过 ${d.skipped}`
+      const msg = `新增 ${d.created} · 更新 ${d.updated} · 新增证件 ${d.certsAdded} · 跳过 ${d.skipped} 行`
+        + (d.duplicateCerts ? ` · 跳过重复证件 ${d.duplicateCerts} 本` : '')
         + (d.invalidId ? ` · 身份证异常 ${d.invalidId}` : '')
       toast('导入完成', 'success')
       onComplete(msg)
@@ -56,15 +48,16 @@ export function ImportPreviewModal({ preview, onClose, onComplete }: ImportPrevi
     >
       <div className="p-6 overflow-y-auto">
         <div className="flex flex-wrap gap-2 mb-4">
-          <span className="badge badge-green">新增 {preview.newCount}</span>
-          <span className="badge badge-blue">已存在 {preview.existCount}</span>
+          <span className="badge badge-green">新增 {preview.newCount} 人</span>
+          <span className="badge badge-blue">已存在 {preview.existCount} 行</span>
+          {preview.additionalCount > 0 && <span className="badge badge-slate">同批追加 {preview.additionalCount} 行</span>}
           {preview.noName > 0    && <span className="badge badge-slate">缺姓名 {preview.noName}</span>}
           {preview.invalidId > 0 && <span className="badge badge-orange">身份证异常 {preview.invalidId}</span>}
         </div>
 
         <fieldset className="mb-4">
           <legend className="text-xs font-semibold text-slate-600 mb-1.5">
-            已存在人员（按身份证匹配）如何处理？
+            导入前已在库的人员（按身份证匹配）如何处理？
           </legend>
           <div role="radiogroup" aria-label="导入模式" className="flex gap-1 bg-slate-100 p-1 rounded-lg w-fit">
             {MODE_OPTIONS.map(([m, label]) => {
@@ -83,6 +76,9 @@ export function ImportPreviewModal({ preview, onClose, onComplete }: ImportPrevi
               )
             })}
           </div>
+          {preview.additionalCount > 0 && (
+            <p className="text-xs text-slate-600 mt-2">同批新增人员的其他证件会一并导入，即使选择「跳过」也会保留。</p>
+          )}
           {preview.invalidId > 0 && (
             <p className="text-[11px] text-orange-500 mt-2">
               提示：{preview.invalidId} 行身份证校验未通过，仍会按原值导入，请核对。

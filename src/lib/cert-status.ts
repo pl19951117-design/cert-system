@@ -1,21 +1,40 @@
-import { differenceInDays, parseISO } from 'date-fns'
+import { differenceInCalendarDays, parseISO } from 'date-fns'
 
 export type CertStatusKey = 'expired' | 'urgent' | 'warning' | 'ok' | 'none'
 
-// now 可选注入：批量计算时传入同一个 Date 实例，避免重复分配 + 锚点漂移
-export function certStatus(expiryDate: string | null, now: Date = new Date()): CertStatusKey {
-  if (!expiryDate) return 'none'
-  let days: number
-  try {
-    days = differenceInDays(parseISO(expiryDate), now)
-  } catch {
-    return 'none'
+// 到期日是本地自然日，不能扣除今天已经过去的小时数。
+export function certExpiry(expiryDate: string | null, now = new Date()): { days: number | null; status: CertStatusKey } {
+  if (!expiryDate) return { days: null, status: 'none' }
+  const days = differenceInCalendarDays(parseISO(expiryDate), now)
+  if (!Number.isFinite(days)) return { days: null, status: 'none' }
+  if (days < 0) return { days, status: 'expired' }
+  if (days <= 30) return { days, status: 'urgent' }
+  if (days <= 90) return { days, status: 'warning' }
+  return { days, status: 'ok' }
+}
+
+export function certStatus(expiryDate: string | null, now = new Date()): CertStatusKey {
+  return certExpiry(expiryDate, now).status
+}
+
+export function remainingText(days: number | null): string {
+  if (days === null) return '—'
+  if (days < 0) return `超期 ${-days} 天`
+  if (days === 0) return '今天到期'
+  return `还剩 ${days} 天`
+}
+
+// 同一批次只解析一次日期，清单、计数和 Excel 共用同一结果。
+export function expiryList<T extends { expiryDate: string | null }>(certs: readonly T[], now = new Date()) {
+  const counts = { expired: 0, urgent: 0, warning: 0 }
+  const rows = []
+  for (const cert of certs) {
+    const { days, status } = certExpiry(cert.expiryDate, now)
+    if (days === null || status === 'none') continue
+    if (status !== 'ok') counts[status]++
+    rows.push({ cert, days, status })
   }
-  if (Number.isNaN(days)) return 'none'
-  if (days < 0) return 'expired'
-  if (days <= 30) return 'urgent'
-  if (days <= 90) return 'warning'
-  return 'ok'
+  return { counts, rows: rows.sort((a, b) => a.days - b.days) }
 }
 
 export function worstStatus(certs: { expiryDate: string | null }[]): CertStatusKey {

@@ -16,9 +16,13 @@ export function LedgerExcel({ kind, rows, canWrite, onChanged, year, exportData 
     try {
       if (file.size > 5 * 1024 * 1024) throw new Error('Excel 文件不能超过 5 MB')
       const records = parseLedgerSheet(kind, XLSX.read(await file.arrayBuffer()))
-      if (!window.confirm(`将${kind === 'education' ? '更新' : '新增'} ${records.length} 条${name}记录。确认导入？`)) return
-      await apiFetch(`/api/${kind}/import`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: records, year }) })
-      toast(`成功导入 ${records.length} 条记录`, 'success'); onChanged()
+      if (!window.confirm(`共 ${records.length} 条${name}记录。${kind === 'education' ? '将更新匹配的证件。' : '将跳过内容完全重复的记录。'}确认导入？`)) return
+      const response = await apiFetch(`/api/${kind}/import`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: records, year }) })
+      const result = await response.json()
+      const lines: number[] = result.skippedRows || []
+      const skipped = lines.length ? `，跳过 ${lines.length} 条重复记录（第 ${lines.slice(0, 8).join('、')}${lines.length > 8 ? '…' : ''} 行）` : ''
+      toast(`成功导入 ${result.imported} 条记录${skipped}`, 'success')
+      onChanged()
     } catch (e) { toast((e as Error).message, 'error') }
     finally { setBusy(false); if (input.current) input.current.value = '' }
   }

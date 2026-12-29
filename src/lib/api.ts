@@ -1,10 +1,19 @@
 import { toast } from '@/components/toast'
 
+// 同一浏览器中的标签页共用 cookie，发送页面实际显示的账套供服务端核对。
+export function accountFetch(input: string, init?: RequestInit): Promise<Response> {
+  const account = typeof document === 'undefined' ? undefined : document.getElementById('main-content')?.dataset.account
+  if (!account || !input.startsWith('/api/')) return fetch(input, init)
+  const headers = new Headers(init?.headers)
+  headers.set('X-Ledger-Account', encodeURIComponent(account))
+  return fetch(input, { ...init, headers })
+}
+
 // 统一的请求封装：网络错误 / 非 2xx 都会弹 toast 并抛出，调用方可 try/catch
 export async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
   let res: Response
   try {
-    res = await fetch(input, init)
+    res = await accountFetch(input, init)
   } catch {
     toast('网络请求失败，请检查连接后重试', 'error')
     throw new Error('network error')

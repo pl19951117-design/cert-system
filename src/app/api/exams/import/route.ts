@@ -1,21 +1,43 @@
-import { z } from 'zod'
+import type { Exam } from '@prisma/client'
 import { route, WRITER_ROLES } from '@/server/handler'
 import { parseJsonBody } from '@/server/validation'
-import { sheetBatch, sheetDate, sheetText } from '@/server/sheet-input'
+import { sheetBatch } from '@/server/sheet-input'
+import { examRecordSchema } from '@/server/exams/schemas'
 import { prisma } from '@/lib/prisma'
 import { httpErrors, ok } from '@/server/http'
-const record = z.object({
-  name:z.string().trim().min(1,'姓名必填').max(200), orgName:sheetText, manager:sheetText, idCard:sheetText, certType:sheetText,
-  regDate:sheetDate, issueDate:sheetDate, expiryDate:sheetDate, certNo:sheetText, issuer:sheetText,
-  isPassed:z.preprocess(v => v || '待考',z.enum(['待考','已通过','未通过','已取证'])),
-})
-export const POST = route({roles:WRITER_ROLES},async ({req,accountId}) => {
-  const { rows } = await parseJsonBody(req,sheetBatch)
-  const data = rows.map((row,i) => {
-    const result = record.safeParse(row)
-    if (!result.success) throw httpErrors.badRequest(`第 ${Number(row._row)||i+2} 行：${result.error.issues[0].message}`)
-    return {accountId,...result.data}
+
+const fields = Object.keys(examRecordSchema.shape) as (keyof typeof examRecordSchema.shape)[]
+
+// Compare all sheet fields, including registration date and result. A resit can have the same ID and type.
+function signature(record: Pick<Exam, typeof fields[number]>) {
+  return JSON.stringify(fields.map(key => record[key]?.trim() || null))
+}
+
+export const POST = route({ roles: WRITER_ROLES }, async ({ req, accountId }) => {
+  const { rows } = await parseJsonBody(req, sheetBatch)
+  const data = rows.map((row, index) => {
+    const result = examRecordSchema.safeParse(row)
+    const line = Number(row._row) || index + 2
+    if (!result.success) throw httpErrors.badRequest(`第 ${line} 行：${result.error.issues[0].message}`)
+    return { line, record: { accountId, ...result.data } }
   })
-  await prisma.exam.createMany({data})
-  return ok({imported:data.length})
+
+  const skippedRows = await prisma.$transaction(async tx => {
+    const names = [...new Set(data.map(row => row.record.name))]
+    const existing = await tx.exam.findMany({ where: { accountId, name: { in: names } } })
+    const seen = new Set(existing.map(signature))
+    const duplicates: number[] = []
+    const pending = []
+    for (const { line, record } of data) {
+      const key = signature(record)
+      if (seen.has(key)) duplicates.push(line)
+      else {
+        seen.add(key)
+        pending.push(record)
+      }
+    }
+    if (pending.length) await tx.exam.createMany({ data: pending })
+    return duplicates
+  })
+  return ok({ imported: data.length - skippedRows.length, skipped: skippedRows.length, skippedRows })
 })

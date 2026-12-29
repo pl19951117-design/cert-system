@@ -2,10 +2,10 @@ import { BusinessYearSummary } from '@/components/business-year-summary'
 import { computeBusinessYearStats } from '@/lib/business-year-stats'
 import { AlignedTable } from '@/components/aligned-table'
 import Link from 'next/link'
-import { getSession, decodeAccountCookie } from '@/lib/auth'
+import { getSession, getDashboardAccounts } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { cookies } from 'next/headers'
-import { differenceInDays, parseISO } from 'date-fns'
+import { redirect } from 'next/navigation'
+import { getAge, expiryList, remainingText, statusLabel } from '@/lib/cert-status'
 import { DashboardCharts } from '@/components/dashboard-charts'
 import { MonthlyChangeChart } from '@/components/monthly-change-chart'
 import { DataReportLauncher } from '@/components/data-report-modal'
@@ -15,25 +15,9 @@ import { Sparkline } from '@/components/sparkline'
 import { computeExamStats } from '@/lib/exam-stats'
 import { ArrowUpRight, CircleAlert, FileCheck2, ShieldCheck, Users } from 'lucide-react'
 
-function getAccount(accountIds: string[], saved?: string) {
-  return accountIds.includes(saved ?? '') ? (saved as string) : (accountIds[0] ?? '')
-}
-
-function certStatus(expiry: string | null) {
-  if (!expiry) return 'unknown'
-  const days = differenceInDays(parseISO(expiry), new Date())
-  if (days < 0) return 'expired'
-  if (days <= 30) return 'urgent'
-  if (days <= 90) return 'warning'
-  return 'ok'
-}
-
 export default async function DashboardPage() {
-  await getSession()
-  const cookieStore = await cookies()
-  const accounts = await prisma.account.findMany()
-  const accountIds = accounts.map(a => a.id)
-  const account = getAccount(accountIds, decodeAccountCookie(cookieStore.get('cert-account')?.value))
+  if (!await getSession()) redirect('/login')
+  const { account } = await getDashboardAccounts()
 
   if (!account) {
     return (
@@ -45,14 +29,18 @@ export default async function DashboardPage() {
   }
 
   const [people, certs, exams, inspections, legalCases] = await Promise.all([
-    prisma.person.findMany({ where: { accountId: account, deletedAt: null } }),
+    prisma.person.findMany({
+      where: { accountId: account, deletedAt: null },
+      select: { idCard: true, birthYear: true, socialSecurity: true, orgName: true },
+    }),
     prisma.certificate.findMany({
       where: { deletedAt: null, person: { accountId: account, deletedAt: null } },
-      include: { person: true },
+      select: { id: true, certType: true, certNo: true, expiryDate: true,
+        person: { select: { id: true, name: true, orgName: true, manager: true, socialSecurity: true } } },
     }),
     prisma.exam.findMany({
       where: { accountId: account },
-      select: { isPassed: true, certType: true, personId: true, regDate: true },
+      select: { isPassed: true, certType: true, personId: true, certLinked: true, regDate: true },
     }),
     prisma.safetyInspection.findMany({ where: { accountId: account }, select: { projectName: true, inspectionDate: true } }),
     prisma.legalCase.findMany({ where: { accountId: account }, select: { businessCategory: true, hearingDate: true } }),
@@ -61,11 +49,10 @@ export default async function DashboardPage() {
   // 考试情况（报名 / 通过率 / 按类别 / 待准入人员库）
   const examStats = computeExamStats(exams)
 
-  const expired = certs.filter(c => certStatus(c.expiryDate) === 'expired').length
-  const urgent  = certs.filter(c => certStatus(c.expiryDate) === 'urgent').length
-  const warning = certs.filter(c => certStatus(c.expiryDate) === 'warning').length
-  const alertN  = expired + urgent + warning
-
+  const { counts, rows } = expiryList(certs)
+  const { expired, urgent, warning } = counts
+  const alertCerts = rows.filter(row => row.status !== 'ok')
+  const alertN = alertCerts.length
 
   const socialMap = new Map<string, number>()
   for (const p of people) {
@@ -76,17 +63,9 @@ export default async function DashboardPage() {
     .sort((a, b) => b.value - a.value)
 
   const now = new Date().getFullYear()
-  function getAgeFromPerson(p: { idCard: string | null; birthYear: number | null }) {
-    if (p.idCard && p.idCard.length === 18) {
-      const y = parseInt(p.idCard.substring(6, 10))
-      if (y > 1900 && y <= now) return now - y
-    }
-    if (p.birthYear && p.birthYear > 1900) return now - p.birthYear
-    return null
-  }
   const ageBuckets = { '30岁以下': 0, '31-40岁': 0, '41-50岁': 0, '51-60岁': 0, '60岁以上': 0, '未知': 0 }
   for (const p of people) {
-    const age = getAgeFromPerson(p)
+    const age = getAge(p.idCard, p.birthYear)
     if (age === null) ageBuckets['未知']++
     else if (age <= 30) ageBuckets['30岁以下']++
     else if (age <= 40) ageBuckets['31-40岁']++
@@ -124,13 +103,6 @@ export default async function DashboardPage() {
   const peopleTrend = reconstructTotals(people.length, peopleMonthly)
   const orgCount = new Set(people.map(p => p.orgName).filter(Boolean)).size
 
-  const alertCerts = certs
-    .filter(c => ['expired', 'urgent', 'warning'].includes(certStatus(c.expiryDate)))
-    .sort((a, b) => {
-      const da = a.expiryDate ? differenceInDays(parseISO(a.expiryDate), new Date()) : -9999
-      const db = b.expiryDate ? differenceInDays(parseISO(b.expiryDate), new Date()) : -9999
-      return da - db
-    })
   const segs = [
     { key: 'expired', label: '已过期', n: expired },
     { key: 'urgent', label: '30 天内', n: urgent },
@@ -175,10 +147,8 @@ export default async function DashboardPage() {
         <div className="duty-status">{segs.map((segment,i)=><Link key={segment.key} href={`/alerts?status=${segment.key}`}><i className={`attention-dot attention-dot-${i}`} />{segment.label}{i ? '到期' : ''}<b>{segment.n}</b></Link>)}</div>
         {alertCerts.length ? <div className="duty-scroll" tabIndex={0} aria-label="按到期日期排序的证件"><table className="duty-table">
           <thead><tr>{['姓名 / 归属建制','证件类别 / 编号','到期日期','状态','剩余天数'].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{alertCerts.map(cert=>{
-            const days = differenceInDays(parseISO(cert.expiryDate!), new Date())
-            const status = certStatus(cert.expiryDate)
-            return <tr key={cert.id}><td><Link href={`/personnel/${cert.person.id}`}>{cert.person.name}</Link><small>{cert.person.orgName || '—'}{cert.person.manager && ' · ' + cert.person.manager}</small></td><td>{cert.certType || '—'}<small>{cert.certNo || '—'}</small></td><td>{cert.expiryDate}</td><td><span className={`badge ${status === 'expired' ? 'badge-red' : status === 'urgent' ? 'badge-orange' : 'badge-amber'}`}>{status === 'expired' ? '已过期' : status === 'urgent' ? '紧急' : '预警'}</span></td><td>{days < 0 ? '超期 ' : ''}<b>{Math.abs(days)}</b> 天</td></tr>
+          <tbody>{alertCerts.map(({ cert, days, status }) => {
+            return <tr key={cert.id}><td><Link href={`/personnel/${cert.person.id}`}>{cert.person.name}</Link><small>{cert.person.orgName || '—'}{cert.person.manager && ' · ' + cert.person.manager}</small></td><td>{cert.certType || '—'}<small>{cert.certNo || '—'}</small></td><td>{cert.expiryDate}</td><td><span className={`badge ${status === 'expired' ? 'badge-red' : status === 'urgent' ? 'badge-orange' : 'badge-amber'}`}>{statusLabel[status]}</span></td><td>{remainingText(days)}</td></tr>
           })}</tbody></table></div> : <div className="empty-overview"><ShieldCheck size={28}/><h3>当前没有需要关注的证件</h3></div>}
       </section>
 

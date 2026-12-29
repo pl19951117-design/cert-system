@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSessionFromRequest } from '@/lib/auth'
+import { hasSignedCookie } from '@/lib/auth'
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl
@@ -8,8 +8,9 @@ export async function proxy(req: NextRequest) {
     return NextResponse.next()
   }
 
-  const session = await getSessionFromRequest(req)
+  const session = await hasSignedCookie(req)
   if (!session) {
+    if (pathname.startsWith('/api/')) return NextResponse.json({ error: '登录已过期，请重新登录' }, { status: 401 })
     return NextResponse.redirect(new URL('/login', req.url))
   }
 

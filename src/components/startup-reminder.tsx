@@ -1,8 +1,10 @@
 'use client'
 
+import { accountFetch } from '@/lib/api'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { differenceInDays, parseISO } from 'date-fns'
+import { certStatus } from '@/lib/cert-status'
+import { todayYMD } from '@/lib/change-log-stats'
 import { Modal } from '@/components/Modal'
 import { AlertTriangle } from 'lucide-react'
 
@@ -13,7 +15,7 @@ type PlanLite = { status: string; plannedDate: string | null }
 function notify(c: Counts) {
   try {
     if (typeof Notification === 'undefined') return
-    const body = `已过期 ${c.expired} 张 · 30天内到期 ${c.urgent} 张 · 90天内 ${c.warning} 张`
+    const body = `已过期 ${c.expired} 张 · 30天内到期 ${c.urgent} 张 · 31–90天 ${c.warning} 张`
     const fire = () => new Notification('证件到期提醒', { body })
     if (Notification.permission === 'granted') fire()
     else if (Notification.permission !== 'denied') {
@@ -22,11 +24,6 @@ function notify(c: Counts) {
   } catch {
     /* 通知不可用时静默 */
   }
-}
-
-function todayYMD(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 export function StartupReminder() {
@@ -41,35 +38,32 @@ export function StartupReminder() {
     ;(async () => {
       try {
         const [certs, plans] = await Promise.all([
-          fetch('/api/alerts').then(r => r.json()).catch(() => []) as Promise<Cert[]>,
-          fetch('/api/transfer-plans').then(r => r.json()).catch(() => []) as Promise<PlanLite[]>,
+          accountFetch('/api/alerts').then(r => r.json()).catch(() => []) as Promise<Cert[]>,
+          accountFetch('/api/transfer-plans').then(r => r.json()).catch(() => []) as Promise<PlanLite[]>,
         ])
 
-        let expired = 0, urgent = 0, warning = 0
+        const now = new Date()
+        const c: Counts = { expired: 0, urgent: 0, warning: 0 }
         if (Array.isArray(certs)) {
-          for (const c of certs) {
-            if (!c.expiryDate) continue
-            const days = differenceInDays(parseISO(c.expiryDate), new Date())
-            if (days < 0) expired++
-            else if (days <= 30) urgent++
-            else if (days <= 90) warning++
+          for (const cert of certs) {
+            const status = certStatus(cert.expiryDate, now)
+            if (status !== 'ok' && status !== 'none') c[status]++
           }
         }
 
         // 转入转出登记：超过计划日期还未办的待办
-        const today = todayYMD()
+        const today = todayYMD(now)
         const overdue = Array.isArray(plans)
           ? plans.filter(p => p.status === 'pending' && p.plannedDate && p.plannedDate < today).length
           : 0
 
-        const hasCertAlerts = expired + urgent + warning > 0
+        const hasCertAlerts = c.expired + c.urgent + c.warning > 0
         if (!hasCertAlerts && overdue === 0) return
 
-        const c = { expired, urgent, warning }
         if (hasCertAlerts) setCounts(c)
         setOverdueTransfers(overdue)
         setShow(true)
-        if (expired + urgent > 0) notify(c)
+        if (c.expired + c.urgent > 0) notify(c)
       } catch {
         /* 静默 */
       }
@@ -108,7 +102,7 @@ export function StartupReminder() {
             </div>
             <div className="rounded-lg border border-slate-200 bg-white p-3 text-center">
               <div className="text-2xl font-bold text-amber-600 tabular-nums">{counts.warning}</div>
-              <div className="text-xs text-slate-500 mt-0.5">90 天内</div>
+              <div className="text-xs text-slate-500 mt-0.5">31–90 天</div>
             </div>
           </div>
         )}

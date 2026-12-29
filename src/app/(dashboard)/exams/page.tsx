@@ -4,9 +4,10 @@ import { LedgerExcel } from '@/components/ledger-excel'
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { apiFetch, getJSON } from '@/lib/api'
 import { toast } from '@/components/toast'
-import { canAdmit } from '@/lib/exam-stats'
+import { EXAM_STATUS, canAdmit } from '@/lib/exam-stats'
 import { AdmitModal } from './_components/AdmitModal'
 
 type Exam = {
@@ -18,7 +19,7 @@ type Exam = {
 type CertLite = { id: number; certType: string | null; certNo: string | null; issueDate: string | null; expiryDate: string | null; issuer: string | null }
 type PersonLite = { id: number; name: string; idCard: string | null; orgName: string | null; manager: string | null; certificates: CertLite[] }
 
-const STATUS_OPTIONS = ['待考', '已通过', '未通过', '已取证']
+const STATUS_OPTIONS: string[] = Object.values(EXAM_STATUS)
 /** 筛选里额外的「待准入」：考试通过但还没进人员库 */
 const PENDING_ADMIT = '待准入'
 const STATUS_BADGE: Record<string, string> = {
@@ -38,7 +39,7 @@ const FIELDS = [
   { key: 'issuer', label: '发证机构' },
 ]
 
-function FormModal({ title, f, setF, onSubmit, onClose, saving, people }: {
+function FormModal({ title, f, setF, onSubmit, onClose, saving, people, linkedStatus }: {
   title: string
   f: Record<string, string>
   setF: React.Dispatch<React.SetStateAction<Record<string, string>>>
@@ -46,7 +47,9 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people }: {
   onClose: () => void
   saving: boolean
   people: PersonLite[]
+  linkedStatus?: string
 }) {
+  const issued = linkedStatus !== undefined
   const selectedPerson = people.find(p => String(p.id) === f.personId)
   const certs = selectedPerson?.certificates || []
   return (
@@ -60,7 +63,7 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people }: {
           <div className="col-span-2 grid grid-cols-2 gap-3 p-3 bg-navy-50/60 border border-navy-100 rounded-xl">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">关联人员（续证闭环）</label>
-              <select value={f.personId || ''} onChange={e => {
+              <select disabled={issued} value={f.personId || ''} onChange={e => {
                 const pid = e.target.value
                 const per = people.find(p => String(p.id) === pid)
                 setF(prev => ({ ...prev, personId: pid, certId: '', ...(per ? { name: per.name, idCard: per.idCard || '', orgName: per.orgName || '', manager: per.manager || '' } : {}) }))
@@ -71,7 +74,7 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people }: {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">续证目标证件（可选）</label>
-              <select value={f.certId || ''} disabled={!f.personId} onChange={e => {
+              <select value={f.certId || ''} disabled={issued || !f.personId} onChange={e => {
                 const cid = e.target.value
                 const c = certs.find(x => String(x.id) === cid)
                 setF(prev => ({ ...prev, certId: cid, ...(c ? { certType: c.certType || '', certNo: c.certNo || '', issueDate: c.issueDate || '', expiryDate: c.expiryDate || '', issuer: c.issuer || '' } : {}) }))
@@ -80,7 +83,8 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people }: {
                 {certs.map(c => <option key={c.id} value={c.id}>{c.certType || '证件'} {c.certNo || ''} · 到期{c.expiryDate || '—'}</option>)}
               </select>
             </div>
-            {f.personId && (
+            {issued && <p className="col-span-2 text-xs text-slate-600">证件已生成，人员及证件资料请在人员库维护。</p>}
+            {!issued && f.personId && (
               <div className="col-span-2 text-[11px] text-slate-500">
                 状态设为「已取证」保存时，将自动{f.certId ? '更新所选证件（续证，记入证件历史）' : '为该人员生成新证件'}。
               </div>
@@ -91,16 +95,18 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people }: {
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 {field.label}{field.required && <span className="text-red-400 ml-0.5">*</span>}
               </label>
-              <input type={field.type || 'text'} value={f[field.key] || ''}
+              <input type={field.type || 'text'} required={field.required}
+                disabled={issued && !['regDate', 'manager', 'orgName'].includes(field.key)}
+                value={f[field.key] || ''}
                 onChange={e => setF(p => ({ ...p, [field.key]: e.target.value }))}
                 className="input-refined" />
             </div>
           ))}
           <div className="col-span-2">
             <label className="block text-xs font-semibold text-slate-600 mb-1">考试状态</label>
-            <select value={f.isPassed || '待考'} onChange={e => setF(p => ({ ...p, isPassed: e.target.value }))}
+            <select disabled={issued && linkedStatus !== EXAM_STATUS.PASSED} value={f.isPassed || '待考'} onChange={e => setF(p => ({ ...p, isPassed: e.target.value }))}
               className="input-refined">
-              {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
+              {STATUS_OPTIONS.map(s => <option key={s} value={s} disabled={issued && s !== linkedStatus && s !== EXAM_STATUS.CERTIFIED}>{s}</option>)}
             </select>
           </div>
           <div className="col-span-2 flex gap-3 pt-2">
@@ -126,27 +132,25 @@ export default function ExamsPage() {
   const [editingExam, setEditingExam] = useState<Exam | null>(null)
   const [editForm, setEditForm] = useState<Record<string, string>>({})
   const [confirmDel, setConfirmDel] = useState<number | null>(null)
-  const [statusFilter, setStatusFilter] = useState('')
+  const search = useSearchParams()
+  const [statusFilter, setStatusFilter] = useState(() => {
+    const value = search.get('filter')
+    return value && (value === PENDING_ADMIT || STATUS_OPTIONS.includes(value)) ? value : ''
+  })
   const [people, setPeople] = useState<PersonLite[]>([])
   const [admitting, setAdmitting] = useState<Exam | null>(null)
 
-  async function load() {
-    setLoading(true)
-    try {
-      const data = await getJSON<Exam[]>('/api/exams')
-      setExams(Array.isArray(data) ? data : [])
-    } catch {
-      setExams([])
-    }
-    setLoading(false)
+  function load() {
+    return getJSON<Exam[]>('/api/exams')
+      .then(data => setExams(Array.isArray(data) ? data : []))
+      .catch(() => { /* 保留上次成功加载的列表 */ })
+      .finally(() => setLoading(false))
   }
 
-  async function loadPeople() {
-    try {
-      setPeople(await getJSON<PersonLite[]>('/api/personnel'))
-    } catch {
-      setPeople([])
-    }
+  function loadPeople() {
+    return getJSON<PersonLite[]>('/api/personnel')
+      .then(setPeople)
+      .catch(() => setPeople([]))
   }
 
   useEffect(() => {
@@ -154,7 +158,6 @@ export default function ExamsPage() {
     // 看板「去处理」跳转：/exams?filter=待准入
     const f = new URLSearchParams(window.location.search).get('filter')
     if (f && (f === PENDING_ADMIT || STATUS_OPTIONS.includes(f))) {
-      setStatusFilter(f)
       window.history.replaceState(null, '', '/exams')
     }
   }, [])
@@ -169,7 +172,7 @@ export default function ExamsPage() {
     try {
       await apiFetch('/api/exams', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
       toast('报名已添加', 'success')
-      setShowAdd(false); setForm({ isPassed: '待考' }); load()
+      setShowAdd(false); setForm({ isPassed: '待考' }); load(); loadPeople()
     } catch { /* toast 已弹 */ }
     setSaving(false)
   }
@@ -181,7 +184,7 @@ export default function ExamsPage() {
     try {
       await apiFetch(`/api/exams/${editingExam.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(editForm) })
       toast('已保存', 'success')
-      setEditingExam(null); load()
+      setEditingExam(null); load(); loadPeople()
     } catch { /* toast 已弹 */ }
     setSaving(false)
   }
@@ -217,10 +220,10 @@ export default function ExamsPage() {
           </p>
         </div>
         <LedgerExcel kind="exams" rows={filtered} canWrite={canWrite} onChanged={() => void load()} />
-        <button onClick={() => { setShowAdd(true); setForm({ isPassed: '待考' }) }}
+        {canWrite && <button onClick={() => { setShowAdd(true); setForm({ isPassed: '待考' }) }}
           className="btn-primary self-center !py-2 !px-4 !text-sm">
           + 添加报名
-        </button>
+        </button>}
       </div>
 
       <div className="filter-bar flex items-center gap-3">
@@ -278,7 +281,9 @@ export default function ExamsPage() {
                       <Link href={`/personnel?open=${exam.personId}`} className="text-xs text-emerald-600 hover:text-emerald-700 font-medium" title="在人员库中查看此人">
                         ✓ 已在库
                       </Link>
-                    ) : canAdmit(exam) ? (
+                    ) : exam.certLinked ? (
+                      <span className="text-xs text-slate-500">关联人员已删除</span>
+                    ) : canWrite && canAdmit(exam) ? (
                       <button onClick={() => setAdmitting(exam)}
                         className="px-2.5 py-1 rounded-md bg-navy-700 hover:bg-navy-800 text-white text-xs font-semibold transition-colors">
                         准入人员库
@@ -291,7 +296,7 @@ export default function ExamsPage() {
                       : exam.personId ? <span className="badge badge-slate">待取证</span> : <span className="text-xs text-slate-300">—</span>}
                   </td>
                   <td>
-                    <div className="flex items-center gap-3">
+                    {canWrite && <div className="flex items-center gap-3">
                       <button onClick={() => startEdit(exam)} className="text-xs text-navy-600 hover:text-navy-800 font-medium">编辑</button>
                       {confirmDel === exam.id ? (
                         <><button onClick={() => deleteExam(exam.id)} className="text-xs text-red-500 font-semibold">确认</button>
@@ -299,7 +304,7 @@ export default function ExamsPage() {
                       ) : (
                         <button onClick={() => setConfirmDel(exam.id)} className="text-xs text-slate-400 hover:text-red-500">删除</button>
                       )}
-                    </div>
+                    </div>}
                   </td>
                 </tr>
               ))}
@@ -318,7 +323,7 @@ export default function ExamsPage() {
           onDone={() => { load(); loadPeople() }}
         />
       )}
-      {editingExam && <FormModal title="编辑报名记录" f={editForm} setF={setEditForm} onSubmit={saveEdit} onClose={() => setEditingExam(null)} saving={saving} people={people} />}
+      {editingExam && <FormModal title="编辑报名记录" linkedStatus={editingExam.certLinked ? editingExam.isPassed : undefined} f={editForm} setF={setEditForm} onSubmit={saveEdit} onClose={() => setEditingExam(null)} saving={saving} people={people} />}
     </div>
   )
 }

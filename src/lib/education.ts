@@ -199,7 +199,8 @@ export function buildEducationExportRows(rows: readonly EduRow[]): EduExportRow[
     '有效期至': r.expiryDate || '',
     '继续教育': r.attended ? '已参加' : '未参加',
     '参加日期': r.attendedDate || '',
-    '备注': [r.outOfYear ? '有效期已变更' : '', r.note || ''].filter(Boolean).join('；'),
+    '备注': r.note || '',
+    '系统提示': r.outOfYear ? '有效期已变更' : '',
   }))
 }
 

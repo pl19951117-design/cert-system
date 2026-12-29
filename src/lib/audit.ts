@@ -1,12 +1,13 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { todayYMD, type CHANGE_TYPES } from '@/lib/change-log-stats'
 
 type Actor = { userId?: number | null; username?: string | null } | null
 
-// 写操作审计日志（失败不影响主流程）
-export async function logOp(actor: Actor, action: string, target: string, detail?: unknown): Promise<void> {
+// 显式传入事务时，日志随业务操作一起提交或回滚。其他调用保留尽力记录的行为。
+export async function logOp(actor: Actor, action: string, target: string, detail?: unknown, tx?: Prisma.TransactionClient): Promise<void> {
   try {
-    await prisma.opLog.create({
+    await (tx ?? prisma).opLog.create({
       data: {
         userId: actor?.userId ?? null,
         username: actor?.username ?? null,
@@ -16,6 +17,7 @@ export async function logOp(actor: Actor, action: string, target: string, detail
       },
     })
   } catch (e) {
+    if (tx) throw e
     console.error('[audit] 写入失败:', e)
   }
 }
@@ -66,9 +68,9 @@ export type RecordChangeInput = {
 }
 
 /** 写一条变动流水（失败不影响主流程） */
-export async function recordChange(input: RecordChangeInput): Promise<void> {
+export async function recordChange(input: RecordChangeInput, tx?: Prisma.TransactionClient): Promise<void> {
   try {
-    await prisma.changeLog.create({
+    await (tx ?? prisma).changeLog.create({
       data: {
         accountId:      input.accountId,
         changeType:     input.changeType,
@@ -85,12 +87,13 @@ export async function recordChange(input: RecordChangeInput): Promise<void> {
       },
     })
   } catch (e) {
+    if (tx) throw e
     console.error('[changeLog] 写入失败:', e)
   }
 }
 
 /** 批量写变动流水（失败回退为逐行写，保留尽量多的记录） */
-export async function recordChanges(rows: RecordChangeInput[]): Promise<void> {
+export async function recordChanges(rows: RecordChangeInput[], tx?: Prisma.TransactionClient): Promise<void> {
   if (rows.length === 0) return
   const today = todayYMD()
   const data = rows.map(input => ({
@@ -108,8 +111,9 @@ export async function recordChanges(rows: RecordChangeInput[]): Promise<void> {
     expiryDate:     input.cert?.expiryDate ?? null,
   }))
   try {
-    await prisma.changeLog.createMany({ data })
+    await (tx ?? prisma).changeLog.createMany({ data })
   } catch (e) {
+    if (tx) throw e
     console.error('[changeLog] 批量写入失败，回退逐行:', e)
     for (const r of rows) await recordChange(r)
   }
@@ -119,10 +123,11 @@ export async function recordChanges(rows: RecordChangeInput[]): Promise<void> {
 export async function recordCertHistory(
   cert: CertSnap,
   action: string,
-  opts?: { prevExpiry?: string | null; changedBy?: string | null; note?: string | null }
+  opts?: { prevExpiry?: string | null; changedBy?: string | null; note?: string | null },
+  tx?: Prisma.TransactionClient,
 ): Promise<void> {
   try {
-    await prisma.certHistory.create({
+    await (tx ?? prisma).certHistory.create({
       data: {
         certId: cert.id,
         personId: cert.personId,
@@ -138,6 +143,7 @@ export async function recordCertHistory(
       },
     })
   } catch (e) {
+    if (tx) throw e
     console.error('[certHistory] 写入失败:', e)
   }
 }

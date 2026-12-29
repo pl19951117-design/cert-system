@@ -7,6 +7,8 @@ async function hasColumn(table: string, col: string): Promise<boolean> {
 
 // 给现有 userData 库补软删除列与证件历史表（旧库不会自动跑迁移），幂等
 export async function ensureSoftDeleteSchema(): Promise<void> {
+  if (!(await hasColumn('User', 'sessionVersion')))
+    await prisma.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "sessionVersion" INTEGER NOT NULL DEFAULT 0`)
   if (!(await hasColumn('Person', 'deletedAt')))
     await prisma.$executeRawUnsafe(`ALTER TABLE "Person" ADD COLUMN "deletedAt" DATETIME`)
   if (!(await hasColumn('Certificate', 'deletedAt')))

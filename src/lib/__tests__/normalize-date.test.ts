@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeDate } from '../normalize-date'
+import { normalizeDate, extendExpiry } from '../normalize-date'
 
 describe('normalizeDate', () => {
   it('已是 YYYY-MM-DD → 原样（幂等）', () => {
@@ -52,7 +52,21 @@ describe('normalizeDate', () => {
     expect(normalizeDate('不是日期')).toBeNull()
   })
 
+  it('按真实日历检查闰日和小月末日', () => {
+    expect(normalizeDate('2024年2月29日')).toBe('2024-02-29')
+    expect(normalizeDate('2000/2/29')).toBe('2000-02-29')
+    for (const text of ['1900-02-29', '2025-02-29', '2026年2月30日', '2024/4/31', '2026.11.31']) {
+      expect(normalizeDate(text)).toBeNull()
+    }
+  })
+
   it('非法 Date → null', () => {
     expect(normalizeDate(new Date('invalid'))).toBeNull()
   })
+})
+
+it('延期三年保留月日，闰日取目标月末，原日期无效时拒绝延期', () => {
+  expect(extendExpiry('2028-02-29')).toBe('2031-02-28')
+  expect(extendExpiry('2025-2-28')).toBe('2028-02-28')
+  expect(extendExpiry('2026-02-29')).toBeNull()
 })

@@ -1,17 +1,17 @@
 // 人员证件 API 客户端
 // 设计说明：
-// - 大多数方法走 apiFetch（401 跳转 + 服务端错误消息自动 toast）
-// - 例外：`create` / `syncSocial` 用原生 fetch，因为对应的 modal 自己显示内联错误
+// - 大多数方法走 apiFetch（服务端错误消息自动 toast）
+// - 例外：`create` / `syncSocial` 用 accountFetch，因为对应的 modal 自己显示内联错误
 //   不想让 apiFetch 多弹一个 toast
 
-import { apiFetch, getJSON } from '@/lib/api'
+import { accountFetch, apiFetch, getJSON } from '@/lib/api'
 import type { Person } from './types'
 
 export type ImportRow = Record<string, string>
 export type ImportMode = 'append' | 'update' | 'skip'
 
 export type ImportSummary = {
-  created: number; updated: number; appended: number; skipped: number; invalidId?: number
+  created: number; updated: number; appended: number; skipped: number; invalidId?: number; certsAdded: number; duplicateCerts: number
 }
 
 export type SyncSocialChange = {
@@ -26,6 +26,7 @@ export type SyncSocialChange = {
 }
 
 export type SyncSocialResult = {
+  revision: string
   totalPeople: number; matched: number; changed: number; setUnpaid: number
   skippedNoId: number; listCount: number; notInSystem: number
   /** 所有改动明细，按服务端遍历顺序（与 personnel 列表顺序一致） */
@@ -41,9 +42,10 @@ const json = (data: unknown) => ({
 export const personnelApi = {
   list: () => getJSON<Person[]>('/api/personnel'),
 
-  // 原生 fetch — modal 内联处理错误（避免与 apiFetch 的 toast 重复）
-  create: (data: Record<string, string>) => fetch('/api/personnel', json(data)),
-  syncSocial: (rows: ImportRow[]) => fetch('/api/personnel/sync-social', json(rows)),
+  // accountFetch — modal 内联处理错误（避免与 apiFetch 的 toast 重复）
+  create: (data: Record<string, string>) => accountFetch('/api/personnel', json(data)),
+  syncSocial: (rows: ImportRow[], revision?: string) =>
+    accountFetch('/api/personnel/sync-social', json({ rows, preview: !revision, revision })),
 
   // apiFetch — 失败时自动 toast 服务端的错误消息
   update: (id: number, data: Record<string, string>) =>

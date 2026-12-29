@@ -7,34 +7,37 @@ import { Readable } from 'stream'
 
 type Ctx = { params: Promise<{ id: string; attId: string }> }
 
-/** 账套隔离：确认附件所属人员属于当前账套 */
-async function attachmentInAccount(attId: number, accountId: string): Promise<boolean> {
-  if (!accountId) return false
-  const att = await prisma.attachment.findFirst({
-    where: { id: attId, person: { accountId } },
-    select: { id: true },
-  })
-  return !!att
+function scope(id: string, attId: string, accountId: string) {
+  const personId = Number(id)
+  const attachmentId = Number(attId)
+  if (!accountId || !Number.isSafeInteger(personId) || !Number.isSafeInteger(attachmentId)) return null
+  return { id: attachmentId, personId, person: { accountId, deletedAt: null } }
 }
 
 // 下载 / 预览附件（优先磁盘，兼容尚未迁移的旧 BLOB）
 export async function GET(req: NextRequest, { params }: Ctx) {
   const session = await getSessionFromRequest(req)
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const { attId } = await params
+  const { id, attId } = await params
   const accountId = await getAccountId(req)
-  if (!await attachmentInAccount(Number(attId), accountId)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  const att = await prisma.attachment.findUnique({
-    where: { id: Number(attId) },
+  const where = scope(id, attId, accountId)
+  if (!where) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const att = await prisma.attachment.findFirst({
+    where,
     select: { id: true, fileName: true, filePath: true, fileData: true },
   })
   if (!att) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   const fileName = att.fileName || `attachment-${att.id}`
-  const inline = req.nextUrl.searchParams.get('inline') === '1'
+  const mime = mimeOf(att.fileName)
+  const inline = req.nextUrl.searchParams.get('inline') === '1' &&
+    /^(application\/pdf|image\/(png|jpeg|gif|bmp|webp)|text\/plain)(;|$)/.test(mime)
   const disposition = inline ? 'inline' : 'attachment'
   const headers = (len: number) => ({
-    'Content-Type': mimeOf(att.fileName),
+    'Content-Type': mime,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "sandbox; default-src 'none'",
     'Content-Disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
     'Content-Length': String(len),
   })
@@ -60,14 +63,16 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
   const session = await getSessionFromRequest(req)
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   if (session.role === 'viewer') return NextResponse.json({ error: '无权限' }, { status: 403 })
-  const { attId } = await params
+  const { id, attId } = await params
   const accountId = await getAccountId(req)
-  if (!await attachmentInAccount(Number(attId), accountId)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  const att = await prisma.attachment.findUnique({
-    where: { id: Number(attId) },
+  const where = scope(id, attId, accountId)
+  if (!where) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const att = await prisma.attachment.findFirst({
+    where,
     select: { filePath: true },
   })
-  await prisma.attachment.delete({ where: { id: Number(attId) } })
+  if (!att || !(await prisma.attachment.deleteMany({ where })).count)
+    return NextResponse.json({ error: '附件不存在' }, { status: 404 })
   if (att?.filePath) {
     try { rmSync(attachmentFsPath(att.filePath), { force: true }) } catch { /* ignore */ }
   }

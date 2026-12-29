@@ -3,7 +3,7 @@
 // 口径：
 //   - 「通过」= 已通过 + 已取证（已取证是通过后的下一步，也算通过）
 //   - 通过率 = 通过 /（通过 + 未通过）；待考的还没出结果，不进分母
-//   - 「待准入」= 已通过 / 已取证，但还没关联到人员库（personId 为空）
+//   - 「待准入」= 已通过 / 已取证，尚未关联人员或生成证件
 //   - 按证件类别分组，A < B < C1 < C2 < C3 自然顺序，「未分类」排最后
 
 import { compareCertType } from './cert-status'
@@ -19,6 +19,7 @@ export type ExamLike = {
   isPassed: string | null
   certType: string | null
   personId: number | null
+  certLinked?: boolean
   regDate?: string | null
 }
 
@@ -60,9 +61,9 @@ export function isExamPassed(status: string | null | undefined): boolean {
   return status === EXAM_STATUS.PASSED || status === EXAM_STATUS.CERTIFIED
 }
 
-/** 是否可以（也需要）准入人员库：通过了且还没关联人员 */
-export function canAdmit(exam: Pick<ExamLike, 'isPassed' | 'personId'>): boolean {
-  return isExamPassed(exam.isPassed) && !exam.personId
+/** 人员被彻底删除时 personId 会置空，已生成过证件的报名仍属于历史记录。 */
+export function canAdmit(exam: Pick<ExamLike, 'isPassed' | 'personId' | 'certLinked'>): boolean {
+  return isExamPassed(exam.isPassed) && !exam.personId && !exam.certLinked
 }
 
 export function computeExamStats(

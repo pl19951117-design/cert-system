@@ -45,6 +45,16 @@ describe('computeExamStats', () => {
     expect(s.pendingAdmission).toBe(2)
   })
 
+  it('已生成证件后彻底删除人员，保留成绩且不再进入待准入清单', () => {
+    const exams = [
+      { ...E('已通过', 'A'), certLinked: true },
+      { ...E('已取证', 'B'), certLinked: true },
+      { ...E('已取证', 'C1'), certLinked: false },
+    ]
+    expect(exams.filter(canAdmit)).toEqual([exams[2]])
+    expect(computeExamStats(exams)).toMatchObject({ total: 3, passed: 1, certified: 2, pendingAdmission: 1 })
+  })
+
   it('按类别分组：A < B < C1 < C2 < C3，未分类最后，各自通过率', () => {
     const s = computeExamStats([
       E('已通过', 'C3'), E('未通过', 'C1'), E('已通过', null), E('已取证', 'A'),

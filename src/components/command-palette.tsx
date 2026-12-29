@@ -3,6 +3,7 @@
 // 全局搜索（Ctrl+K / ⌘K）：按姓名、身份证号、建制、负责人、证件编号查人，或快速跳转到任一功能页。
 // 选中人员 → 打开人员页的详情抽屉；已在人员页时通过事件直接打开，不刷新列表。
 
+import { accountFetch } from '@/lib/api'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import type { Person } from '@/lib/personnel/types'
@@ -73,7 +74,7 @@ export function CommandPalette({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   useEffect(() => {
     if (!open) return
     let alive = true
-    fetch('/api/personnel')
+    accountFetch('/api/personnel')
       .then(r => (r.ok ? r.json() : []))
       .then(d => { if (alive) setPeople(Array.isArray(d) ? d : []) })
       .catch(() => { if (alive) setPeople([]) })

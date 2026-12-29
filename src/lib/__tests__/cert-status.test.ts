@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { certStatus, worstStatus, getAge, compareCertType } from '@/lib/cert-status'
+import { certExpiry, expiryList, remainingText, certStatus, worstStatus, getAge, compareCertType } from '@/lib/cert-status'
+
+import { todayYMD } from '@/lib/change-log-stats'
 
 function dayStr(offset: number): string {
   const d = new Date()
   d.setDate(d.getDate() + offset)
-  return d.toISOString().slice(0, 10)
+  return todayYMD(d)
 }
 
 describe('certStatus', () => {
@@ -14,6 +16,31 @@ describe('certStatus', () => {
   it('90 天内 → warning', () => expect(certStatus(dayStr(60))).toBe('warning'))
   it('充裕 → ok', () => expect(certStatus(dayStr(200))).toBe('ok'))
   it('非法日期 → none', () => expect(certStatus('not-a-date')).toBe('none'))
+})
+
+describe('到期自然日边界', () => {
+  it.each([0, 1, 14, 23])('每天 %i 点查到的剩余天数和预警分组一致', hour => {
+    const now = new Date(2026, 0, 1, hour, 59, 59)
+    expect(certExpiry('2026-01-01', now)).toEqual({ days: 0, status: 'urgent' })
+    expect(certExpiry('2026-01-02', now)).toEqual({ days: 1, status: 'urgent' })
+    expect(certExpiry('2026-01-31', now)).toEqual({ days: 30, status: 'urgent' })
+    expect(certExpiry('2026-02-01', now)).toEqual({ days: 31, status: 'warning' })
+    expect(certExpiry('2026-04-01', now)).toEqual({ days: 90, status: 'warning' })
+    expect(certExpiry('2026-04-02', now)).toEqual({ days: 91, status: 'ok' })
+  })
+
+  it('跨年、闰日与无效日期使用同一口径', () => {
+    expect(certExpiry('2025-12-31', new Date(2026, 0, 1, 12))).toEqual({ days: -1, status: 'expired' })
+    expect(certExpiry('2028-03-01', new Date(2028, 1, 28, 15)).days).toBe(2)
+    expect(certExpiry('2026-02-29')).toEqual({ days: null, status: 'none' })
+  })
+
+  it('清单按到期日排序，过滤未填及无效日期，计数与导出用语一致', () => {
+    const dates = ['2026-04-02', '2025-12-31', null, '2026-02-01', '2026-01-01', '无效']
+    const { rows, counts } = expiryList(dates.map(expiryDate => ({ expiryDate })), new Date(2026, 0, 1, 16))
+    expect(counts).toEqual({ expired: 1, urgent: 1, warning: 1 })
+    expect(rows.map(row => remainingText(row.days))).toEqual(['超期 1 天', '今天到期', '还剩 31 天', '还剩 91 天'])
+  })
 })
 
 describe('worstStatus', () => {

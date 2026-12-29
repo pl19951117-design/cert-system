@@ -1,7 +1,8 @@
 // 人员证件领域的输入 schema — 由 zod 强制类型 + 业务规则
 
 import { z } from 'zod'
-import { intNullable, isoDateNullable, trimmedNullable } from '../validation'
+import { sheetDate } from '../sheet-input'
+import { intNullable, trimmedNullable } from '../validation'
 
 const CURRENT_YEAR = new Date().getFullYear()
 
@@ -42,8 +43,8 @@ export type PersonUpdateInput = z.infer<typeof personUpdateSchema>
 const certBase = z.object({
   certType:   trimmedNullable.optional(),
   certNo:     trimmedNullable.optional(),
-  issueDate:  isoDateNullable.optional(),
-  expiryDate: isoDateNullable.optional(),
+  issueDate:  sheetDate.optional(),
+  expiryDate: sheetDate.optional(),
   issuer:     trimmedNullable.optional(),
 })
 

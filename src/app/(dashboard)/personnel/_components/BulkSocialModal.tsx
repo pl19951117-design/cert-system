@@ -49,18 +49,23 @@ export function BulkSocialModal({ people, onClose, onSynced }: BulkSocialModalPr
     setBusy(true); setErr(''); setResult(null); setFilter('all'); setSearch('')
     try {
       const rows = await parseExcelRows(file)
-      const res = await personnelApi.syncSocial(rows)
-      const data = await res.json()
+      const check = await personnelApi.syncSocial(rows)
+      const plan = await check.json()
+      if (!check.ok) { setErr(plan.error || '预览失败'); return }
+      if (plan.changed && !window.confirm(
+        `匹配 ${plan.matched} 人，将修改 ${plan.changed} 人，其中 ${plan.setUnpaid} 人变为未参保。清单中有 ${plan.notInSystem} 个号码未匹配。确认同步？`
+      )) return
+      const res = plan.changed ? await personnelApi.syncSocial(rows, plan.revision) : check
+      const data = plan.changed ? await res.json() : plan
       if (!res.ok) {
         setErr(data.error || '更新失败')
       } else {
         setResult(data as SyncSocialResult)
         onSynced()
       }
-    } catch {
-      setErr('解析失败，请检查文件格式')
-    }
-    setBusy(false)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : '解析失败，请检查文件格式')
+    } finally { setBusy(false) }
   }
 
   const filteredChanges: SyncSocialChange[] = useMemo(() => {

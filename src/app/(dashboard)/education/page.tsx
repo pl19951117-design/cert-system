@@ -7,9 +7,9 @@ import { LedgerExcel } from '@/components/ledger-excel'
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Download, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import * as XLSX from 'xlsx'
-import { differenceInDays, parseISO } from 'date-fns'
+import { certExpiry, remainingText } from '@/lib/cert-status'
 import { apiFetch, getJSON } from '@/lib/api'
 import { toast } from '@/components/toast'
 import { Modal } from '@/components/Modal'
@@ -28,19 +28,18 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0
 
 function remain(r: EduRow): { text: string; cls: string } {
   if (r.outOfYear) return { text: '有效期已变更', cls: 'text-slate-400' }
-  if (!r.expiryDate) return { text: '—', cls: 'text-slate-400' }
-  let d: number
-  try { d = differenceInDays(parseISO(r.expiryDate), new Date()) } catch { return { text: '—', cls: 'text-slate-400' } }
-  if (Number.isNaN(d)) return { text: '—', cls: 'text-slate-400' }
-  if (d < 0) return { text: `已过期 ${-d} 天`, cls: 'text-red-500 font-semibold' }
-  if (d <= 90) return { text: `还剩 ${d} 天`, cls: 'text-amber-600 font-semibold' }
-  return { text: `还剩 ${d} 天`, cls: 'text-slate-500' }
+  const { days, status } = certExpiry(r.expiryDate)
+  const text = remainingText(days)
+  if (status === 'none') return { text, cls: 'text-slate-400' }
+  if (status === 'expired') return { text, cls: 'text-red-500 font-semibold' }
+  if (status !== 'ok') return { text, cls: 'text-amber-600 font-semibold' }
+  return { text, cls: 'text-slate-500' }
 }
 
 function exportExcel(rows: EduRow[], stats: EduStats, year: number, filtered: boolean) {
   const wb = XLSX.utils.book_new()
   const list = XLSX.utils.json_to_sheet(buildEducationExportRows(rows))
-  list['!cols'] = [6, 16, 10, 10, 21, 9, 22, 12, 10, 12, 24].map(wch => ({ wch }))
+  list['!cols'] = [6, 16, 10, 10, 21, 9, 22, 12, 10, 12, 24, 18].map(wch => ({ wch }))
   XLSX.utils.book_append_sheet(wb, list, '继续教育名单')
   const sum = XLSX.utils.json_to_sheet(buildEducationSummaryRows(stats))
   sum['!cols'] = [10, 12, 8, 8, 8].map(wch => ({ wch }))

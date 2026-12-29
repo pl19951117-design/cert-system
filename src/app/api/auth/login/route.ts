@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     let user = await prisma.user.findUnique({ where: { username } })
 
     // 首次启动：自动创建默认管理员
-    if (!user && username === 'admin') {
+    if (!user && username === 'admin' && await prisma.user.count() === 0) {
       user = await prisma.user.create({
         data: {
           username: 'admin',
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
       username: user.username,
       role: user.role,
       displayName: user.displayName,
-    })
+    }, user.sessionVersion)
 
     const res = NextResponse.json({ ok: true })
     res.cookies.set({ ...COOKIE_CONFIG, value: token })

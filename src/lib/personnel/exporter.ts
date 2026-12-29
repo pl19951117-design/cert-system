@@ -82,14 +82,19 @@ export async function parseExcelRows(file: File): Promise<Record<string, string>
   const wb = XLSX.read(buf, { cellDates: true })
   const ws = wb.Sheets[wb.SheetNames[0]]
   const raw = XLSX.utils.sheet_to_json(ws, { defval: '', raw: true }) as Record<string, unknown>[]
-  return raw.map(row => {
+  return raw.map((row, i) => {
     const out: Record<string, string> = {}
     for (const key of Object.keys(row)) {
       const v = row[key]
       if (DATE_HEADERS.has(key.trim()) || v instanceof Date) {
-        out[key] = normalizeDate(v) ?? ''
+        const date = normalizeDate(v)
+        if (String(v ?? '').trim() && !date) throw new Error(`第 ${i + 2} 行${key}无效，请修正后重试`)
+        out[key.trim()] = date ?? ''
       } else {
-        out[key] = String(v ?? '').trim()
+        if (typeof v === 'number' && ['身份证号', '身份证', '身份证号码'].includes(key.trim()) && !Number.isSafeInteger(v)) {
+          throw new Error(`第 ${i + 2} 行身份证号码可能已丢失精度，请将原始号码以文本格式填写`)
+        }
+        out[key.trim()] = String(v ?? '').trim()
       }
     }
     return out

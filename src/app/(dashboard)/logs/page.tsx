@@ -1,5 +1,6 @@
 'use client'
 
+import { apiFetch, getJSON } from '@/lib/api'
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useMemo, useState } from 'react'
 import { CHANGE_TYPES, computeChangeStats, type ChangeLogRow } from '@/lib/change-log-stats'
@@ -107,11 +108,11 @@ export default function LogsPage() {
   const [bulkConfirm, setBulkConfirm] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
 
-  async function load() {
-    setLoading(true)
-    const data = await fetch('/api/logs').then(r => r.json())
-    setLogs(Array.isArray(data) ? data : [])
-    setLoading(false)
+  function load() {
+    return getJSON<Log[]>('/api/logs')
+      .then(setLogs)
+      .catch(() => { /* 请求失败时保留原列表 */ })
+      .finally(() => setLoading(false))
   }
 
   useEffect(() => { load() }, [])
@@ -138,8 +139,13 @@ export default function LogsPage() {
   async function addLog(e: React.FormEvent) {
     e.preventDefault()
     setSaving(true)
-    await fetch('/api/logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
-    setSaving(false); setShowAdd(false); setForm({ changeType: CHANGE_TYPES.PERSON_ADD }); load()
+    try {
+      await apiFetch('/api/logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
+      setShowAdd(false)
+      setForm({ changeType: CHANGE_TYPES.PERSON_ADD })
+      await load()
+    } catch { /* 保留表单，apiFetch 已提示原因 */ }
+    finally { setSaving(false) }
   }
 
   function startEdit(log: Log) {
@@ -158,18 +164,19 @@ export default function LogsPage() {
     if (!editing) return
     setSaving(true)
     try {
-      await fetch(`/api/logs/${editing.id}`, {
+      await apiFetch(`/api/logs/${editing.id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(editForm),
       })
       setEditing(null)
       await load()
-    } finally {
+    } catch { /* apiFetch 已提示原因 */ } finally {
       setSaving(false)
     }
   }
 
   async function deleteLog(id: number) {
-    await fetch(`/api/logs/${id}`, { method: 'DELETE' })
+    try { await apiFetch(`/api/logs/${id}`, { method: 'DELETE' }) }
+    catch { return }
     setConfirmDel(null)
     setSelected(prev => { const n = new Set(prev); n.delete(id); return n })
     load()
@@ -179,7 +186,7 @@ export default function LogsPage() {
     if (selected.size === 0) return
     setBulkBusy(true)
     try {
-      await fetch('/api/logs/bulk-delete', {
+      await apiFetch('/api/logs/bulk-delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: [...selected] }),
@@ -187,7 +194,7 @@ export default function LogsPage() {
       setSelected(new Set())
       setBulkConfirm(false)
       await load()
-    } finally {
+    } catch { /* apiFetch 已提示原因 */ } finally {
       setBulkBusy(false)
     }
   }

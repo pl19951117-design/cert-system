@@ -6,9 +6,8 @@
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { differenceInDays, parseISO } from 'date-fns'
 import { getJSON } from '@/lib/api'
-import { compareCertType, statusLabel, type CertStatusKey } from '@/lib/cert-status'
+import { certExpiry, remainingText, compareCertType, statusLabel, type CertStatusKey } from '@/lib/cert-status'
 import type { Person, PrecomputedMaps } from '@/lib/personnel/types'
 
 type HistoryItem = {
@@ -34,16 +33,6 @@ const REMAIN_CLASS: Record<CertStatusKey, string> = {
 }
 const HISTORY_BADGE: Record<string, string> = {
   创建: 'badge-green', 续期: 'badge-navy', 删除: 'badge-red',
-}
-
-function remainText(expiry: string | null): string {
-  if (!expiry) return '—'
-  let d: number
-  try { d = differenceInDays(parseISO(expiry), new Date()) } catch { return '—' }
-  if (Number.isNaN(d)) return '—'
-  if (d < 0) return `超期 ${-d} 天`
-  if (d === 0) return '今天到期'
-  return `${d} 天`
 }
 
 type Props = {
@@ -180,7 +169,7 @@ export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
                           <td className="px-2 py-2.5 text-slate-600 max-w-[150px] truncate" title={c.certNo || ''}>{c.certNo || '—'}</td>
                           <td className="px-2 py-2.5 text-slate-600 tabular-nums whitespace-nowrap">{c.expiryDate || '—'}</td>
                           <td className="px-2 py-2.5"><span className={`badge ${BADGE[st]}`}>{statusLabel[st]}</span></td>
-                          <td className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${REMAIN_CLASS[st]}`}>{remainText(c.expiryDate)}</td>
+                          <td className={`px-3 py-2.5 text-right tabular-nums whitespace-nowrap ${REMAIN_CLASS[st]}`}>{remainingText(certExpiry(c.expiryDate).days)}</td>
                         </tr>
                       )
                     })}

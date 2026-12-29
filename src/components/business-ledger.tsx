@@ -163,7 +163,14 @@ function RecordModal({ kind, initial, canWrite, onClose, onChanged }: { kind: Bu
     try { wanToYuan(form.amount) } catch (e) { setError((e as Error).message); return }
     setBusy(true)
     try {
-      const response = await apiFetch(`/api/${kind}${record ? `/${record.id}` : ''}`, { method: record ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, amount: wanToYuan(form.amount) }) })
+      const previous = record && Object.fromEntries(
+        config.fields.map(field => [field.key, record[field.key as keyof BusinessRecord] ?? null])
+      )
+      const response = await apiFetch(`/api/${kind}${record ? `/${record.id}` : ''}`, {
+        method: record ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...form, amount: wanToYuan(form.amount), previous: previous || undefined }),
+      })
       const saved = await response.json() as BusinessRecord
       setRecord(saved)
       try { await upload(saved.id) } catch (e) {

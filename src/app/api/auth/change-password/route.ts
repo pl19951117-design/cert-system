@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import { hashPassword, verifyPassword } from '@/lib/auth'
+import { hashPassword, verifyPassword, signToken, COOKIE_CONFIG } from '@/lib/auth'
 import { ok, httpErrors } from '@/server/http'
 import { route } from '@/server/handler'
 import { parseJsonBody } from '@/server/validation'
@@ -22,10 +22,12 @@ export const POST = route({ requireAccount: false }, async ({ req, session }) =>
   if (verifyPassword(input.newPassword, user.passwordHash)) {
     throw httpErrors.unprocessable('新密码不能与当前密码相同')
   }
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { passwordHash: hashPassword(input.newPassword), failedAttempts: 0, lockoutUntil: null },
+  const updated = await prisma.user.update({
+    where: { id: user.id, sessionVersion: user.sessionVersion },
+    data: { sessionVersion: { increment: 1 }, passwordHash: hashPassword(input.newPassword), failedAttempts: 0, lockoutUntil: null },
   })
   await logOp(session, '修改密码', user.username)
-  return ok({ ok: true })
+  const res = ok({ ok: true })
+  res.cookies.set({ ...COOKIE_CONFIG, value: await signToken(session, updated.sessionVersion) })
+  return res
 })

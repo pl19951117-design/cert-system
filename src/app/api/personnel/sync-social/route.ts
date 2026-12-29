@@ -1,5 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { getSessionFromRequest, getAccountId } from '@/lib/auth'
+import { createHash } from 'node:crypto'
+import { z } from 'zod'
+import { route, WRITER_ROLES } from '@/server/handler'
+import { parseJsonBody } from '@/server/validation'
+import { httpErrors, ok } from '@/server/http'
 import { prisma } from '@/lib/prisma'
 import { logOp } from '@/lib/audit'
 
@@ -17,29 +20,30 @@ const UNPAID = '未参保'
 // - 人员在清单中 → 社保情况更新为清单里的值（清单值为空则记为「已参保」）
 // - 人员不在清单中 → 社保情况设为「未参保」
 // - 人员没有身份证 → 无法判断，跳过不动
-export async function POST(req: NextRequest) {
-  const session = await getSessionFromRequest(req)
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const accountId = await getAccountId(req)
-  if (!accountId) return NextResponse.json({ error: '未选择账套' }, { status: 400 })
+const rowsSchema = z.array(z.record(z.string(), z.string())).min(1)
+const schema = z.discriminatedUnion('preview', [
+  z.object({ rows: rowsSchema, preview: z.literal(true) }),
+  z.object({ rows: rowsSchema, preview: z.literal(false), revision: z.string().min(1, '请先预览再同步') }),
+])
 
-  const rows: Record<string, string>[] = await req.json()
-  if (!Array.isArray(rows) || rows.length === 0) {
-    return NextResponse.json({ error: '清单里没有数据' }, { status: 400 })
-  }
-
+export const POST = route({ roles: WRITER_ROLES }, async ({ req, session, accountId }) => {
+  const input = await parseJsonBody(req, schema)
+  const { rows, preview } = input
   // 清单：身份证号 -> 社保情况
   const listMap = new Map<string, string>()
   for (const row of rows) {
-    const idCard = col(row, '身份证号', '身份证', '身份证号码')
+    const idCard = col(row, '身份证号', '身份证', '身份证号码').toUpperCase()
     if (!idCard) continue
-    listMap.set(idCard, col(row, '社保情况', '社保', '社保号'))
+    const value = col(row, '社保情况', '社保', '社保号') || '已参保'
+    if (listMap.has(idCard) && listMap.get(idCard) !== value) throw httpErrors.badRequest('同一身份证号存在不同社保状态，请核对清单')
+    listMap.set(idCard, value)
   }
   if (listMap.size === 0) {
-    return NextResponse.json({ error: '清单里没有有效的身份证号' }, { status: 400 })
+    throw httpErrors.badRequest('清单里没有有效的身份证号')
   }
 
   const people = await prisma.person.findMany({
+    orderBy: { id: 'asc' },
     where: { accountId, deletedAt: null },
     select: { id: true, idCard: true, socialSecurity: true, name: true, orgName: true, manager: true },
   })
@@ -56,7 +60,7 @@ export async function POST(req: NextRequest) {
   }> = []
 
   for (const p of people) {
-    const id = (p.idCard ?? '').trim()
+    const id = (p.idCard ?? '').trim().toUpperCase()
     if (!id) { skippedNoId++; continue }
     sysIdCards.add(id)
 
@@ -70,7 +74,6 @@ export async function POST(req: NextRequest) {
 
     const before = p.socialSecurity ?? ''
     if (newVal !== before) {
-      await prisma.person.update({ where: { id: p.id }, data: { socialSecurity: newVal } })
       changed++
       const setToUnpaid = newVal === UNPAID
       if (setToUnpaid) setUnpaid++
@@ -85,9 +88,24 @@ export async function POST(req: NextRequest) {
   let notInSystem = 0
   for (const k of listMap.keys()) if (!sysIdCards.has(k)) notInSystem++
 
-  await logOp(session, '社保同步', accountId, { matched, changed, setUnpaid })
-
-  return NextResponse.json({
+  if (!matched) throw httpErrors.badRequest('清单与当前账套没有匹配的身份证号，已停止同步')
+  const snapshot = createHash('sha256').update(JSON.stringify([accountId, people, changes])).digest('hex')
+  if (!preview) {
+    if (input.revision !== snapshot) throw httpErrors.conflict('预览后数据已变更，请重新选择清单')
+    const byId = new Map(people.map(p => [p.id, p]))
+    await prisma.$transaction(async tx => {
+      for (const item of changes) {
+        const result = await tx.person.updateMany({
+          where: { id: item.id, accountId, deletedAt: null, idCard: byId.get(item.id)?.idCard, socialSecurity: byId.get(item.id)?.socialSecurity },
+          data: { socialSecurity: item.after },
+        })
+        if (!result.count) throw httpErrors.conflict('社保数据已变更，请重新选择清单')
+      }
+      await logOp(session, '社保同步', accountId, { matched, changed, setUnpaid }, tx)
+    }, { timeout: 30000 })
+  }
+  return ok({
+    revision: snapshot,
     totalPeople: people.length,
     matched,
     changed,
@@ -97,4 +115,4 @@ export async function POST(req: NextRequest) {
     notInSystem,
     changes,
   })
-}
+})

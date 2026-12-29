@@ -89,6 +89,7 @@ export function route<P = Record<string, never>>(
         }
         if (session && requireAccount) {
           accountId = await getAccountId(req)
+          if (!accountId && req.headers.has('x-ledger-account')) throw httpErrors.conflict('当前账套已变更，请刷新页面后重试')
           if (!accountId) throw httpErrors.badRequest('未选择账套')
         }
       }

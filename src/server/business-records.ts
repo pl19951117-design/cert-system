@@ -55,19 +55,28 @@ export function recordItemRoutes(kind: BusinessKind) {
   return {
     PUT: route<{ id: string }>({ roles: WRITER_ROLES }, async ({ req, params, accountId }) => {
       const id = parseId(params.id)
-      const previous = safety ? await prisma.safetyInspection.findFirst({ where: { id, accountId } }) : await prisma.legalCase.findFirst({ where: { id, accountId } })
-      if (!previous) throw httpErrors.notFound('记录不存在')
-      const data = safety ? await parseJsonBody(req, safetySchema) : await parseJsonBody(req, legalSchema)
-      validateChoices(kind, data, previous)
-      // Use the scoped condition for the write itself, so account switching cannot affect another ledger.
+      const original = z.record(z.string(), z.string().nullable()).optional()
+      const conflict = () => httpErrors.conflict('这条记录已被其他人修改或删除，请刷新后核对再保存')
+      // 只比较允许编辑的原始列，金额保留数据库中的元值。旧客户端仍可提交无快照请求。
       if (safety) {
-        const result = await prisma.safetyInspection.updateMany({ where: { id, accountId }, data: safetySchema.parse(data) })
-        if (!result.count) throw httpErrors.notFound('记录不存在')
-        return ok(await prisma.safetyInspection.findUnique({ where: { id }, include: { reports: { select: reportSelect } } }))
+        const { previous, ...data } = await parseJsonBody(req, safetySchema.extend({ previous: original }))
+        const { projectName, orgName, manager, inspectionDate, amount } = previous ?? {}
+        const result = await prisma.safetyInspection.updateMany({
+          where: { id, accountId, projectName: projectName ?? undefined, orgName, manager, inspectionDate, amount }, data,
+        })
+        if (!result.count) throw conflict()
+        return ok(await prisma.safetyInspection.findFirst({ where: { id, accountId }, include: { reports: { select: reportSelect } } }))
       }
-      const result = await prisma.legalCase.updateMany({ where: { id, accountId }, data: legalSchema.parse(data) })
-      if (!result.count) throw httpErrors.notFound('记录不存在')
-      return ok(await prisma.legalCase.findUnique({ where: { id } }))
+      const { previous, ...data } = await parseJsonBody(req, legalSchema.extend({ previous: original }))
+      const current = await prisma.legalCase.findFirst({ where: { id, accountId } })
+      if (!current) throw httpErrors.notFound('记录不存在')
+      validateChoices(kind, data, current)
+      const { caseNo, orgName, manager, party, businessCategory, caseType, amount, hearingDate, result } = previous ?? current
+      const updated = await prisma.legalCase.updateMany({
+        where: { id, accountId, caseNo: caseNo ?? undefined, orgName, manager, party, businessCategory, caseType, amount, hearingDate, result }, data,
+      })
+      if (!updated.count) throw conflict()
+      return ok(await prisma.legalCase.findFirst({ where: { id, accountId } }))
     }),
     DELETE: route<{ id: string }>({ roles: WRITER_ROLES }, async ({ params, accountId }) => {
       const id = parseId(params.id)

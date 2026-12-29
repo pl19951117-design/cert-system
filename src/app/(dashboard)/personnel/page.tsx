@@ -19,7 +19,7 @@ import { apiFetch } from '@/lib/api'
 import { MultiSelect } from '@/components/MultiSelect'
 import { TableRowSkeleton } from '@/components/Skeleton'
 import { statusLabel, type CertStatusKey } from '@/lib/cert-status'
-import { isValidIdCard } from '@/lib/idcard'
+import { buildImportPreview, type ImportPreviewData } from '@/lib/personnel/import'
 import { personnelApi } from '@/lib/personnel/api'
 import {
   buildDropdownOptions,
@@ -39,7 +39,7 @@ import type { FilterState, FlatRow, Person } from '@/lib/personnel/types'
 
 import { AddPersonModal }        from './_components/AddPersonModal'
 import { EditPersonModal }       from './_components/EditPersonModal'
-import { ImportPreviewModal, type ImportPreviewData } from './_components/ImportPreviewModal'
+import { ImportPreviewModal } from './_components/ImportPreviewModal'
 import { BulkSocialModal }       from './_components/BulkSocialModal'
 import { PersonDrawer }          from './_components/PersonDrawer'
 import { groupRowsByOrg } from '@/lib/personnel/grouping'
@@ -298,26 +298,9 @@ export default function PersonnelPage() {
     try {
       const rows = await parseExcelRows(file)
       if (rows.length === 0) { toast('文件没有数据', 'error'); return }
-      const col = (r: Record<string, string>, ...ks: string[]) => {
-        for (const k of ks) { const v = String(r[k] ?? '').trim(); if (v) return v }
-        return ''
-      }
-      const existIds = new Set(people.map(p => (p.idCard || '').trim()).filter(Boolean))
-      let newCount = 0, existCount = 0, invalidId = 0, noName = 0
-      const sample: ImportPreviewData['sample'] = []
-      rows.forEach((r, i) => {
-        const name = col(r, '姓名', '名字', 'name')
-        const idCard = col(r, '身份证号', '身份证', '身份证号码')
-        let status = '', issue = ''
-        if (!name) { noName++; status = '缺姓名'; issue = '将跳过' }
-        else if (idCard && existIds.has(idCard)) { existCount++; status = '已存在' }
-        else { newCount++; status = '新增' }
-        if (name && idCard && !isValidIdCard(idCard)) { invalidId++; issue = issue ? issue + '；身份证校验失败' : '身份证校验失败' }
-        if (sample.length < 300) sample.push({ row: i + 2, name: name || '(空)', idCard, status, issue })
-      })
-      setImportPreview({ rows, total: rows.length, newCount, existCount, invalidId, noName, sample })
-    } catch {
-      toast('解析失败，请检查文件格式', 'error')
+      setImportPreview(buildImportPreview(rows, people))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '解析失败，请检查文件格式', 'error')
     }
   }
 

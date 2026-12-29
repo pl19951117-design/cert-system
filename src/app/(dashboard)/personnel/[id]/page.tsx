@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import Image from 'next/image'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { differenceInDays, parseISO } from 'date-fns'
-import { apiFetch, getJSON } from '@/lib/api'
+import { certExpiry, remainingText } from '@/lib/cert-status'
+import { accountFetch, apiFetch, getJSON } from '@/lib/api'
 import { toast } from '@/components/toast'
 
 type Cert = {
@@ -26,27 +27,11 @@ type Person = {
   certificates: Cert[]
 }
 
-function certStatus(expiryDate: string | null) {
-  if (!expiryDate) return 'none'
-  const days = differenceInDays(parseISO(expiryDate), new Date())
-  if (days < 0) return 'expired'
-  if (days <= 30) return 'urgent'
-  if (days <= 90) return 'warning'
-  return 'ok'
-}
-
-const statusBadge: Record<string, string> = {
-  expired: 'bg-red-50 text-red-600 border-red-200',
-  urgent:  'bg-orange-50 text-orange-600 border-orange-200',
-  warning: 'bg-amber-50 text-amber-600 border-amber-200',
-  ok:      'bg-emerald-50 text-emerald-600 border-emerald-200',
-  none:    'bg-slate-50 text-slate-400 border-slate-200',
-}
 const statusLabel: Record<string, string> = {
   expired: '已过期', urgent: '紧急', warning: '预警', ok: '正常', none: '未填日期',
 }
 
-const PERSON_FIELDS = [
+const PERSON_FIELDS: { key: Exclude<keyof Person, 'certificates'>; label: string; required?: boolean }[] = [
   { key: 'name', label: '姓名', required: true },
   { key: 'orgName', label: '归属建制' },
   { key: 'manager', label: '负责人' },
@@ -68,8 +53,12 @@ const CERT_FIELDS = [
 
 export default function PersonDetailPage() {
   const params = useParams()
-  const router = useRouter()
   const personId = params.id as string
+  return <PersonDetail key={personId} personId={personId} />
+}
+
+function PersonDetail({ personId }: { personId: string }) {
+  const router = useRouter()
 
   const [person, setPerson] = useState<Person | null>(null)
   const [loading, setLoading] = useState(true)
@@ -99,34 +88,23 @@ export default function PersonDetailPage() {
   const [history, setHistory] = useState<CertHistoryItem[]>([])
   const [historyCertId, setHistoryCertId] = useState<number | null>(null)
 
-  async function loadHistory() {
-    try {
-      setHistory(await getJSON<CertHistoryItem[]>(`/api/personnel/${personId}/history`))
-    } catch {
-      setHistory([])
-    }
-  }
+  const loadHistory = useCallback(() =>
+    getJSON<CertHistoryItem[]>(`/api/personnel/${personId}/history`)
+      .then(setHistory)
+      .catch(() => setHistory([])), [personId])
 
-  async function load() {
-    setLoading(true)
-    try {
-      setPerson(await getJSON<Person>(`/api/personnel/${personId}`))
-    } catch {
-      setPerson(null)
-    }
-    setLoading(false)
-  }
+  const load = useCallback(() =>
+    getJSON<Person>(`/api/personnel/${personId}`)
+      .then(setPerson)
+      .catch(() => setPerson(null))
+      .finally(() => setLoading(false)), [personId])
 
-  async function loadAttachments() {
-    try {
-      const data = await getJSON<Attachment[]>(`/api/personnel/${personId}/attachments`)
-      setAttachments(Array.isArray(data) ? data : [])
-    } catch {
-      setAttachments([])
-    }
-  }
+  const loadAttachments = useCallback(() =>
+    getJSON<Attachment[]>(`/api/personnel/${personId}/attachments`)
+      .then(setAttachments)
+      .catch(() => setAttachments([])), [personId])
 
-  useEffect(() => { load(); loadAttachments(); loadHistory() }, [personId])
+  useEffect(() => { load(); loadAttachments(); loadHistory() }, [load, loadAttachments, loadHistory])
 
   function triggerUpload(certId: number) {
     uploadCertId.current = certId
@@ -164,7 +142,7 @@ export default function PersonDetailPage() {
   async function openPreview(att: Attachment) {
     setPreviewLoadingId(att.id)
     try {
-      const res = await fetch(`/api/personnel/${personId}/attachments/${att.id}?inline=1`)
+      const res = await accountFetch(`/api/personnel/${personId}/attachments/${att.id}?inline=1`)
       if (!res.ok) { alert('预览失败'); return }
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
@@ -319,7 +297,7 @@ export default function PersonDetailPage() {
                   <div key={f.key} className="grid grid-cols-[88px_minmax(0,1fr)] items-start gap-3">
                     <span className="text-xs text-slate-400 flex-shrink-0 w-16">{f.label}</span>
                     <span className="text-xs text-slate-700 text-left break-all">
-                      {(person as any)[f.key] || '—'}
+                      {person[f.key] ?? '—'}
                     </span>
                   </div>
                 ))}
@@ -346,9 +324,7 @@ export default function PersonDetailPage() {
             ) : (
               <div className="divide-y divide-slate-100">
                 {person.certificates.map(c => {
-                  const st = certStatus(c.expiryDate)
-                  const days = c.expiryDate ? differenceInDays(parseISO(c.expiryDate), new Date()) : null
-                  const daysStr = days === null ? '—' : days < 0 ? `超期 ${Math.abs(days)} 天` : `剩 ${days} 天`
+                  const { status: st, days } = certExpiry(c.expiryDate)
                   return (
                     <div key={c.id} className="px-5 py-4">
                       <div className="flex items-start justify-between gap-3">
@@ -363,7 +339,7 @@ export default function PersonDetailPage() {
                             <span className="text-xs text-slate-400">编号：<span className="text-slate-600 font-mono">{c.certNo || '—'}</span></span>
                             <span className="text-xs text-slate-400">发证：<span className="text-slate-600">{c.issueDate || '—'}</span></span>
                             <span className="text-xs text-slate-400">到期：<span className={`font-medium ${st === 'expired' ? 'text-red-500' : st === 'urgent' ? 'text-orange-500' : 'text-slate-600'}`}>{c.expiryDate || '—'}</span></span>
-                            <span className="text-xs text-slate-400">剩余：<span className="text-slate-600">{daysStr}</span></span>
+                            <span className="text-xs text-slate-600">{remainingText(days)}</span>
                             {c.issuer && <span className="text-xs text-slate-400 col-span-2">机构：<span className="text-slate-600">{c.issuer}</span></span>}
                           </div>
                         </div>
@@ -515,7 +491,7 @@ export default function PersonDetailPage() {
             </div>
             <div className="flex-1 min-h-0 bg-slate-100 flex items-center justify-center overflow-auto p-3">
               {preview.kind === 'image' ? (
-                <img src={preview.url} alt={preview.fileName} className="max-w-full max-h-full object-contain" />
+                <div className="relative w-full h-full"><Image unoptimized fill src={preview.url} alt={preview.fileName} className="object-contain" /></div>
               ) : preview.kind === 'pdf' || preview.kind === 'text' ? (
                 <iframe src={preview.url} title={preview.fileName} className="w-full h-full bg-white rounded-lg border-0" />
               ) : (

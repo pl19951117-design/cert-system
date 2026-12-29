@@ -1,5 +1,6 @@
 'use client'
 
+import { accountFetch } from '@/lib/api'
 import { ActionMenu } from '@/components/action-menu'
 import { downloadImportTemplate } from '@/lib/personnel/exporter'
 import { useRouter } from 'next/navigation'
@@ -7,7 +8,8 @@ import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { differenceInDays, parseISO } from 'date-fns'
+import { expiryList, remainingText, statusLabel } from '@/lib/cert-status'
+import { todayYMD } from '@/lib/change-log-stats'
 import * as XLSX from 'xlsx'
 
 type Cert = {
@@ -16,28 +18,12 @@ type Cert = {
   personId: number
 }
 
-function certStatus(expiryDate: string | null) {
-  if (!expiryDate) return 'none'
-  const days = differenceInDays(parseISO(expiryDate), new Date())
-  if (days < 0) return 'expired'
-  if (days <= 30) return 'urgent'
-  if (days <= 90) return 'warning'
-  return 'ok'
-}
-
-const badge: Record<string, string> = {
-  expired: 'bg-red-50 text-red-600 border-red-200',
-  urgent:  'bg-orange-50 text-orange-600 border-orange-200',
-  warning: 'bg-amber-50 text-amber-600 border-amber-200',
-  ok:      'bg-emerald-50 text-emerald-600 border-emerald-200',
-}
-const label: Record<string, string> = { expired: '已过期', urgent: '紧急', warning: '预警', ok: '正常' }
-
 export default function AlertsPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [certs, setCerts] = useState<Cert[]>([])
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
   const [statusFilter, setStatusFilter] = useState<string>(() => {
     const status = searchParams.get('status')
     return status && ['expired', 'urgent', 'warning'].includes(status) ? status : 'alert'
@@ -45,39 +31,24 @@ export default function AlertsPage() {
   const [orgFilter, setOrgFilter] = useState('')
 
   useEffect(() => {
-    fetch('/api/alerts').then(r => r.json()).then(d => {
-      setCerts(Array.isArray(d) ? d : [])
-      setLoading(false)
-    })
+    accountFetch('/api/alerts').then(async response => {
+      const data = await response.json()
+      if (!response.ok || !Array.isArray(data)) throw new Error('预警加载失败')
+      setCerts(data)
+    }).catch(() => setFailed(true)).finally(() => setLoading(false))
   }, [])
 
   const orgs = Array.from(new Set(certs.map(c => c.person.orgName).filter(Boolean))) as string[]
 
-  const filtered = certs.filter(c => {
-    const st = certStatus(c.expiryDate)
-    const matchStatus = statusFilter === 'all'
-      ? true
-      : statusFilter === 'alert'
-      ? ['expired', 'urgent', 'warning'].includes(st)
-      : st === statusFilter
-    const matchOrg = !orgFilter || c.person.orgName === orgFilter
-    return matchStatus && matchOrg && st !== 'none'
-  }).sort((a, b) => {
-    const da = a.expiryDate ? differenceInDays(parseISO(a.expiryDate), new Date()) : -9999
-    const db = b.expiryDate ? differenceInDays(parseISO(b.expiryDate), new Date()) : -9999
-    return da - db
+  const { rows, counts } = expiryList(certs)
+  const filtered = rows.filter(({ cert, status }) => {
+    if (orgFilter && cert.person.orgName !== orgFilter) return false
+    if (statusFilter === 'alert') return status !== 'ok'
+    return statusFilter === 'all' || status === statusFilter
   })
 
-  const counts = {
-    expired: certs.filter(c => certStatus(c.expiryDate) === 'expired').length,
-    urgent:  certs.filter(c => certStatus(c.expiryDate) === 'urgent').length,
-    warning: certs.filter(c => certStatus(c.expiryDate) === 'warning').length,
-  }
-
   function exportExcel() {
-    const rows = filtered.map((c, i) => {
-      const st = certStatus(c.expiryDate)
-      const days = c.expiryDate ? differenceInDays(parseISO(c.expiryDate), new Date()) : null
+    const rows = filtered.map(({ cert: c, status, days }, i) => {
       return {
         '序号':     i + 1,
         '归属建制': c.person.orgName || '',
@@ -86,14 +57,14 @@ export default function AlertsPage() {
         '证件类别': c.certType || '',
         '证件编号': c.certNo || '',
         '到期日期': c.expiryDate || '',
-        '状态':     label[st] || '',
-        '剩余天数': days === null ? '' : days < 0 ? `超期 ${Math.abs(days)} 天` : `还剩 ${days} 天`,
+        '状态':     statusLabel[status],
+        '剩余天数': remainingText(days),
       }
     })
     const ws = XLSX.utils.json_to_sheet(rows)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, '到期预警')
-    XLSX.writeFile(wb, `到期预警_${new Date().toISOString().slice(0, 10)}.xlsx`)
+    XLSX.writeFile(wb, `到期预警_${todayYMD()}.xlsx`)
   }
 
   return (
@@ -102,7 +73,7 @@ export default function AlertsPage() {
         <div className="page-header-bar" />
         <div className="flex-1">
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">到期预警</h1>
-          <p className="text-xs text-slate-400 mt-0.5">已过期 {counts.expired} · 紧急（30天内）{counts.urgent} · 预警（90天内）{counts.warning}</p>
+          <p className="text-xs text-slate-400 mt-0.5">已过期 {counts.expired} · 紧急（30天内）{counts.urgent} · 预警（31–90天）{counts.warning}</p>
         </div>
         <ActionMenu label="数据工具"><button onClick={downloadImportTemplate}>下载模板</button><button onClick={() => router.push('/personnel#personnel-import')}>导入数据（人员证件）</button><button
           onClick={exportExcel}
@@ -118,7 +89,7 @@ export default function AlertsPage() {
         {[
           { key: 'expired', label: '已过期', count: counts.expired, color: '#dc2626', border: 'border-l-red-500' },
           { key: 'urgent',  label: '30天内到期', count: counts.urgent,  color: '#ea580c', border: 'border-l-orange-500' },
-          { key: 'warning', label: '90天内到期', count: counts.warning, color: '#d97706', border: 'border-l-amber-500' },
+          { key: 'warning', label: '31–90天到期', count: counts.warning, color: '#d97706', border: 'border-l-amber-500' },
         ].map(k => (
           <button
             key={k.key}
@@ -154,11 +125,12 @@ export default function AlertsPage() {
       {/* 表格 */}
       {loading ? (
         <div className="text-sm text-slate-400 py-12 text-center">加载中…</div>
+      ) : failed ? (
+        <p role="alert" className="text-sm text-red-600 py-12 text-center">预警加载失败，请刷新页面重试。</p>
       ) : filtered.length === 0 ? (
         <div className="card-elevated p-12 text-center">
           <div className="text-3xl mb-3">✓</div>
-          <div className="text-sm font-semibold text-slate-600">当前无需关注的证件</div>
-          <div className="text-xs text-slate-400 mt-1">90天内所有证件均在有效期内</div>
+          <div className="text-sm font-semibold text-slate-600">没有符合筛选条件的证件</div>
         </div>
       ) : (
         <div className="card-elevated overflow-hidden">
@@ -171,10 +143,7 @@ export default function AlertsPage() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map(c => {
-                const st = certStatus(c.expiryDate)
-                const days = c.expiryDate ? differenceInDays(parseISO(c.expiryDate), new Date()) : null
-                const daysStr = days === null ? '—' : days < 0 ? `超期 ${Math.abs(days)} 天` : `还剩 ${days} 天`
+              {filtered.map(({ cert: c, status: st, days }) => {
                 const rowBg = st === 'expired' ? 'bg-red-50/30' : st === 'urgent' ? 'bg-orange-50/30' : ''
                 const badgeCls = st === 'expired' ? 'badge badge-red' : st === 'urgent' ? 'badge badge-orange' : st === 'warning' ? 'badge badge-amber' : 'badge badge-green'
                 return (
@@ -188,9 +157,9 @@ export default function AlertsPage() {
                     <td className="font-mono text-xs text-slate-500">{c.certNo || '—'}</td>
                     <td>{c.expiryDate || '—'}</td>
                     <td>
-                      {badge[st] && <span className={badgeCls}>{label[st]}</span>}
+                      <span className={badgeCls}>{statusLabel[st]}</span>
                     </td>
-                    <td className="text-xs text-slate-500">{daysStr}</td>
+                    <td className="text-xs text-slate-500">{remainingText(days)}</td>
                   </tr>
                 )
               })}

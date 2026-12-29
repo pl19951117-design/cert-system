@@ -51,7 +51,7 @@ try {
   assert.ok(cookie.startsWith('cert-session='), 'Login session missing')
   await request('/api/admin/accounts', json({ id: 'smoke', displayName: 'Temporary test account' }))
   const adminCookie = cookie
-  await request('/api/admin/users', json({ username: 'shared_viewer', displayName: '共享测试用户', password: 'fixture1234', role: 'viewer' }))
+  const viewerAccount = await (await request('/api/admin/users', json({ username: 'shared_viewer', displayName: '共享测试用户', password: 'fixture1234', role: 'viewer' }))).json()
   const viewer = await request('/api/auth/login', json({ username: 'shared_viewer', password: 'fixture1234' }))
   cookie = viewer.headers.get('set-cookie').split(';')[0] + '; cert-account=smoke'
   const sharedForm = new FormData()
@@ -79,8 +79,17 @@ try {
   const roster = await request('/api/personnel/roster', json(['smoke','second','third']))
   assert.equal(Buffer.from(await roster.arrayBuffer()).subarray(0,2).toString(), 'PK')
   cookie = ownerCookie
+  const forbidden = await fetch(base + '/api/personnel/import', {
+    ...json([{ 姓名: 'Denied' }]), headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+  })
+  assert.equal(forbidden.status, 403)
   await request(sharedUrl, { method: 'DELETE' })
   cookie = adminCookie + '; cert-account=smoke'
+  const updateUser = (isActive) => request('/api/admin/users/' + viewerAccount.id, { ...json({ isActive }), method: 'PUT' })
+  await updateUser(false)
+  await updateUser(true)
+  const stale = await fetch(base + '/api/auth/me', { headers: { Cookie: ownerCookie } })
+  assert.equal(stale.status, 401, 'Disabled session should not revive on reactivation')
   const inspection = await (await request('/api/safety-inspections', json({ projectName: 'Attachment smoke test' }))).json()
   await request('/api/safety-inspections/import', json({ rows: [{ projectName: 'Imported safety', amount: '10000.00' }] }))
   await request('/api/legal-cases/import', json({ rows: [{ caseNo: 'Imported legal', party: '当事人甲', result: '未结案', businessCategory: '应诉', caseType: '合同纠纷', amount: '25.00' }] }))
@@ -114,7 +123,13 @@ try {
     const unauthenticated = await fetch(base + `${source}?report=${report.id}&inline=1`, { redirect: 'manual' })
     assert.ok([302, 303, 307, 308, 401].includes(unauthenticated.status), 'Attachment must require login')
   }
-  console.log('PASS: packaged Windows Electron runtime, login, upload, inline preview, download, authentication')
+  const exported = await request('/api/backup/export-full')
+  assert.equal(Buffer.from(await exported.arrayBuffer()).subarray(0,2).toString(), 'PK')
+  const backup = await (await request('/api/backup', { method:'POST' })).json()
+  assert.ok(backup.created)
+  await request('/api/restore', json({fileName:backup.created}))
+  assert.ok(fs.existsSync(path.join(temporary,'pending-restore.json')))
+  console.log('PASS: Windows server, sessions, account isolation, imports, roster, attachments, backup and restore staging')
 } catch (error) {
   console.error(logs)
   throw error
