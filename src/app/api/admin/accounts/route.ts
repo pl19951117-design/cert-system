@@ -11,7 +11,7 @@ async function requireAdmin(req: NextRequest) {
 export async function GET(req: NextRequest) {
   if (!await requireAdmin(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   const accounts = await prisma.account.findMany({
-    orderBy: [{ sortOrder: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+    orderBy: [{ sortOrder: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }, { id: 'asc' }],
   })
   return NextResponse.json(accounts)
 }

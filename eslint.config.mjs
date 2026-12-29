@@ -5,13 +5,13 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
-  // Electron 启动脚本由 CommonJS 加载，允许其引用内置模块和本地辅助脚本。
+  // Electron 启动脚本和 .cjs 工具由 CommonJS 加载，允许其引用内置模块和本地辅助脚本。
   {
-    files: ["electron/**/*.js"],
+    files: ["electron/**/*.js", "scripts/**/*.cjs"],
     languageOptions: { sourceType: "commonjs" },
     rules: {
       "@typescript-eslint/no-require-imports": ["error", {
-        allow: ["^node:", "^(electron|path|fs|os|http|child_process|crypto)$", "^[.]/"],
+        allow: ["^node:", "^@prisma/client$", "^(electron|path|fs|os|http|child_process|crypto)$", "^[.]/"],
       }],
     },
   },

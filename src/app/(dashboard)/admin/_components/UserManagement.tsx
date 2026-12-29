@@ -21,13 +21,8 @@ const ROLE_LABEL: Record<string, string> = {
   editor: '编辑员',
   viewer: '查看员',
 }
-const ROLE_BADGE: Record<string, string> = {
-  super_admin: 'badge-gold',
-  editor: 'badge-blue',
-  viewer: 'badge-slate',
-}
 const ROLE_OPTIONS = [
-  { value: 'viewer', label: '查看员（只读）' },
+  { value: 'viewer', label: '查看员（业务只读，可共享自己的文件）' },
   { value: 'editor', label: '编辑员（可增删改）' },
   { value: 'super_admin', label: '超级管理员（含系统管理）' },
 ]
@@ -43,10 +38,11 @@ export function UserManagement({ currentUserId }: { currentUserId: number }) {
   const [newPwd, setNewPwd] = useState('')
   const [confirmDel, setConfirmDel] = useState<number | null>(null)
 
-  async function load() {
-    setLoading(true)
-    try { setUsers(await getJSON<User[]>('/api/admin/users')) } catch { setUsers([]) }
-    setLoading(false)
+  function load() {
+    return getJSON<User[]>('/api/admin/users')
+      .then(setUsers)
+      .catch(() => { /* apiFetch 已提示 */ })
+      .finally(() => setLoading(false))
   }
   useEffect(() => { load() }, [])
 
@@ -56,12 +52,14 @@ export function UserManagement({ currentUserId }: { currentUserId: number }) {
     if (form.username.trim().length < 3) { setAddErr('用户名至少 3 个字符'); return }
     if (form.password.length < 8) { setAddErr('密码至少 8 个字符'); return }
     setSaving(true)
-    const res = await fetch('/api/admin/users', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form),
-    })
-    const data = await res.json().catch(() => ({}))
-    setSaving(false)
-    if (!res.ok) { setAddErr(data.error || '创建失败'); return }
+    try {
+      await apiFetch('/api/admin/users', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form),
+      })
+    } catch (e) {
+      setAddErr(e instanceof Error ? e.message : '创建失败')
+      return
+    } finally { setSaving(false) }
     toast('已创建用户', 'success')
     setShowAdd(false); setForm({ username: '', displayName: '', password: '', role: 'editor' })
     load()

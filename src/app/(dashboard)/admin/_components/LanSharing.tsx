@@ -9,10 +9,11 @@ export function LanSharing() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
 
-  async function load() {
-    if (!window.desktop) { setLoading(false); return }
-    try { setStatus(await window.desktop.lanGetStatus()) } catch { /* 忽略 */ }
-    setLoading(false)
+  function load() {
+    return Promise.resolve(window.desktop?.lanGetStatus())
+      .then(data => setStatus(data ?? null))
+      .catch(() => toast('读取局域网设置失败', 'error'))
+      .finally(() => setLoading(false))
   }
   useEffect(() => { load() }, [])
 
@@ -32,10 +33,13 @@ export function LanSharing() {
   async function addFirewall() {
     if (!window.desktop) return
     setBusy(true)
-    const r = await window.desktop.lanAddFirewallRule()
-    setBusy(false)
-    if (r.ok) toast('防火墙已放行', 'success')
-    else toast(r.error || '未能添加防火墙规则', 'error')
+    try {
+      const r = await window.desktop.lanAddFirewallRule()
+      if (r.ok) toast('防火墙已放行', 'success')
+      else toast(r.error || '未能添加防火墙规则', 'error')
+    } catch {
+      toast('未能添加防火墙规则', 'error')
+    } finally { setBusy(false) }
   }
 
   function copy(text: string) {

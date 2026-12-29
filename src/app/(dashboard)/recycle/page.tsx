@@ -20,12 +20,11 @@ export default function RecyclePage() {
   const [loading, setLoading] = useState(true)
   const [confirmPurge, setConfirmPurge] = useState<string | null>(null)
 
-  async function load() {
-    setLoading(true)
-    try {
-      setData(await getJSON<Data>('/api/recycle'))
-    } catch { /* toast 已弹 */ }
-    setLoading(false)
+  function load() {
+    return getJSON<Data>('/api/recycle')
+      .then(setData)
+      .catch(() => { /* apiFetch 已提示 */ })
+      .finally(() => setLoading(false))
   }
   useEffect(() => { load() }, [])
 

@@ -409,7 +409,7 @@ export default function PersonnelPage() {
         </div>
         <div className="self-center flex flex-wrap items-center gap-2">
           {importMsg && <span role="status" className="text-xs text-slate-500 bg-slate-100 rounded-md px-2.5 py-1">{importMsg}</span>}
-          <ActionMenu label="数据工具" initiallyOpen={typeof window !== 'undefined' && window.location.hash === '#personnel-import'}>
+          <ActionMenu label="数据工具" openHash="#personnel-import">
             <button onClick={downloadImportTemplate}><FileDown size={16} aria-hidden="true" />下载模板</button>
             <button onClick={() => fileRef.current?.click()}><FileUp size={16} aria-hidden="true" />导入数据</button>
             <button onClick={() => setShowRoster(true)}><Download size={16} aria-hidden="true" />导出数据（三类人员名单）</button>

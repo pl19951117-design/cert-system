@@ -1,12 +1,22 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown } from 'lucide-react'
 
-/** A labelled action group; native buttons retain their normal keyboard behavior. */
-export function ActionMenu({ label, children, initiallyOpen = false }: { initiallyOpen?: boolean; label: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(false)
-  useEffect(() => { if (initiallyOpen) setOpen(true) }, [initiallyOpen])
+function subscribeHash(onChange: () => void) {
+  window.addEventListener('hashchange', onChange)
+  return () => window.removeEventListener('hashchange', onChange)
+}
+
+/** 菜单可从指定的 URL 片段直接打开，服务端渲染始终关闭。 */
+export function ActionMenu({ label, children, openHash }: { openHash?: string; label: string; children: React.ReactNode }) {
+  const linked = useSyncExternalStore(subscribeHash,
+    () => !!openHash && window.location.hash === openHash, () => false)
+  return <MenuPanel key={String(linked)} label={label} initiallyOpen={linked}>{children}</MenuPanel>
+}
+
+function MenuPanel({ label, children, initiallyOpen }: { label: string; children: React.ReactNode; initiallyOpen: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen)
   const container = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()

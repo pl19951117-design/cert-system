@@ -1,7 +1,8 @@
 'use client'
 
 import { AlignedTable } from '@/components/aligned-table'
-import { useEffect, useState, useRef } from 'react'
+import { apiFetch, getJSON } from '@/lib/api'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { UserManagement } from './_components/UserManagement'
 import { LanSharing } from './_components/LanSharing'
@@ -16,7 +17,7 @@ export default function AdminPage() {
   const [accounts, setAccounts] = useState<Account[]>([])
   const [certTypes, setCertTypes] = useState<CertType[]>([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [reordering, setReordering] = useState(false)
 
   // Account form
   const [newAccountId, setNewAccountId] = useState('')
@@ -30,19 +31,15 @@ export default function AdminPage() {
   const [typeErr, setTypeErr] = useState('')
   const [typeSaving, setTypeSaving] = useState(false)
 
+  const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
 
-  async function loadData() {
-    setLoading(true)
-    const [accs, types, me] = await Promise.all([
-      fetch('/api/admin/accounts').then(r => r.json()),
-      fetch('/api/admin/cert-types').then(r => r.json()),
-      fetch('/api/auth/me').then(r => r.json()).catch(() => ({})),
-    ])
-    setAccounts(Array.isArray(accs) ? accs : [])
-    setCertTypes(Array.isArray(types) ? types : [])
-    if (me?.userId) setCurrentUserId(me.userId)
-    setLoading(false)
+  function loadData() {
+    return Promise.allSettled([
+      getJSON<Account[]>('/api/admin/accounts').then(setAccounts),
+      getJSON<CertType[]>('/api/admin/cert-types').then(setCertTypes),
+      getJSON<{ userId: number }>('/api/auth/me').then(me => setCurrentUserId(me.userId)),
+    ]).finally(() => setLoading(false))
   }
 
   useEffect(() => { loadData() }, [])
@@ -51,14 +48,16 @@ export default function AdminPage() {
     e.preventDefault()
     setAccountErr('')
     setAccountSaving(true)
-    const res = await fetch('/api/admin/accounts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: newAccountId, displayName: newAccountName }),
-    })
-    const data = await res.json()
-    setAccountSaving(false)
-    if (!res.ok) { setAccountErr(data.error || '创建失败'); return }
+    try {
+      await apiFetch('/api/admin/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: newAccountId, displayName: newAccountName }),
+      })
+    } catch (e) {
+      setAccountErr(e instanceof Error ? e.message : '创建失败')
+      return
+    } finally { setAccountSaving(false) }
     setNewAccountId(''); setNewAccountName('')
     loadData()
     // 同步侧边栏：layout 是服务端组件，accounts 列表通过它注入，必须 refresh 才能看到新账套
@@ -66,7 +65,11 @@ export default function AdminPage() {
   }
 
   async function deleteAccount(id: string) {
-    await fetch(`/api/admin/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    if (deleting) return
+    setDeleting(true)
+    try { await apiFetch(`/api/admin/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }) }
+    catch { return }
+    finally { setDeleting(false) }
     setConfirmDelete(null)
     loadData()
     router.refresh()
@@ -79,43 +82,58 @@ export default function AdminPage() {
     if (j < 0 || j >= accounts.length) return
     const reordered = [...accounts]
     ;[reordered[index], reordered[j]] = [reordered[j], reordered[index]]
+    if (reordering) return
+    setReordering(true)
     setAccounts(reordered)
-    await fetch('/api/admin/accounts/reorder', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: reordered.map(a => a.id) }),
-    })
-    router.refresh()  // 同步侧边栏顺序
+    try {
+      await apiFetch('/api/admin/accounts/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: reordered.map(a => a.id) }),
+      })
+    } catch {
+      setAccounts(accounts)
+      await loadData()
+    } finally {
+      setReordering(false)
+      router.refresh()
+    }
   }
 
   async function createCertType(e: React.FormEvent) {
     e.preventDefault()
     setTypeErr('')
     setTypeSaving(true)
-    const res = await fetch('/api/admin/cert-types', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newTypeName, description: newTypeDesc }),
-    })
-    const data = await res.json()
-    setTypeSaving(false)
-    if (!res.ok) { setTypeErr(data.error || '创建失败'); return }
+    try {
+      await apiFetch('/api/admin/cert-types', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newTypeName, description: newTypeDesc }),
+      })
+    } catch (e) {
+      setTypeErr(e instanceof Error ? e.message : '创建失败')
+      return
+    } finally { setTypeSaving(false) }
     setNewTypeName(''); setNewTypeDesc('')
     loadData()
   }
 
   async function toggleCertType(id: number, isActive: boolean) {
-    await fetch(`/api/admin/cert-types/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isActive: !isActive }),
-    })
-    loadData()
+    try {
+      await apiFetch(`/api/admin/cert-types/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isActive: !isActive }),
+      })
+      await loadData()
+    } catch { /* apiFetch 已提示 */ }
   }
 
   async function deleteCertType(id: number) {
-    await fetch(`/api/admin/cert-types/${id}`, { method: 'DELETE' })
-    loadData()
+    try {
+      await apiFetch(`/api/admin/cert-types/${id}`, { method: 'DELETE' })
+      await loadData()
+    } catch { /* apiFetch 已提示 */ }
   }
 
   const tabs = [
@@ -187,7 +205,7 @@ export default function AdminPage() {
                             <button
                               type="button"
                               onClick={() => moveAccount(idx, -1)}
-                              disabled={idx === 0}
+                              disabled={reordering || idx === 0}
                               aria-label="上移"
                               title="上移"
                               className="w-6 h-6 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed flex items-center justify-center"
@@ -199,7 +217,7 @@ export default function AdminPage() {
                             <button
                               type="button"
                               onClick={() => moveAccount(idx, 1)}
-                              disabled={idx === accounts.length - 1}
+                              disabled={reordering || idx === accounts.length - 1}
                               aria-label="下移"
                               title="下移"
                               className="w-6 h-6 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed flex items-center justify-center"
@@ -215,13 +233,14 @@ export default function AdminPage() {
                         <td className="text-xs">{a.createdAt.slice(0, 10)}</td>
                         <td>
                           {confirmDelete === a.id ? (
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs text-red-500">确认删除？</span>
-                              <button onClick={() => deleteAccount(a.id)} className="text-xs text-red-600 font-semibold hover:underline">删除</button>
-                              <button onClick={() => setConfirmDelete(null)} className="text-xs text-slate-400 hover:underline">取消</button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs text-red-500 whitespace-normal">将先备份数据库，再删除“{a.id}”及其全部业务记录。</span>
+                              <button disabled={deleting} onClick={() => deleteAccount(a.id)} className="text-xs text-red-600 font-semibold hover:underline">{deleting ? '处理中…' : '确认删除'}</button>
+                              <button disabled={deleting} onClick={() => setConfirmDelete(null)} className="text-xs text-slate-400 hover:underline">取消</button>
                             </div>
                           ) : (
                             <button
+                              disabled={deleting}
                               onClick={() => setConfirmDelete(a.id)}
                               className="text-xs text-slate-400 hover:text-red-500 transition-colors"
                             >

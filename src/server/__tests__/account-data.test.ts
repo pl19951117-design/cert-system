@@ -3,8 +3,10 @@ import { readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { NextRequest } from 'next/server'
+import * as backups from '@/lib/backup'
 import { prisma } from '@/lib/prisma'
 import { getAccountId, getSessionFromRequest, signToken } from '@/lib/auth'
+import { DELETE as deleteAccount } from '@/app/api/admin/accounts/[id]/route'
 import { POST as recycle } from '@/app/api/recycle/route'
 import { POST as importPersonnel } from '@/app/api/personnel/import/route'
 import { POST as syncSocial } from '@/app/api/personnel/sync-social/route'
@@ -225,4 +227,27 @@ it('stops an outdated safety or legal form from overwriting a newer edit', async
   }
   expect((await prisma.safetyInspection.findUniqueOrThrow({where:{id:inspection.id}})).manager).toBe('第一位')
   expect((await prisma.legalCase.findUniqueOrThrow({where:{id:lawsuit.id}})).manager).toBe('第一位')
+})
+
+it('keeps a snapshot with the original data before deleting a test account', async () => {
+  const id = '临时删除演练'
+  const params = Promise.resolve({id})
+  await prisma.account.create({data:{id}})
+  const person = await addPerson('演练', id)
+  expect((await deleteAccount(request(editor),{params})).status).toBe(403)
+  const user = await prisma.user.create({data:{username:'test_admin',role:'super_admin',passwordHash:'test',displayName:'管理'}})
+  const token = await signToken({ userId:user.id, username:user.username, role:user.role, displayName:user.displayName })
+  const failure = vi.spyOn(backups, 'createBackup').mockRejectedValueOnce(new Error('fixture'))
+  try {
+    expect((await deleteAccount(request(token),{params})).status).toBe(500)
+    expect(await prisma.person.findUnique({where:{id:person.id}})).not.toBeNull()
+  } finally { failure.mockRestore() }
+  const response = await deleteAccount(request(token),{params})
+  expect(response.ok).toBe(true)
+  expect(await prisma.person.findUnique({where:{id:person.id}})).toBeNull()
+  const { backup } = await response.json()
+  const db = new DatabaseSync(join(folder,'backups',backup),{readOnly:true})
+  try {
+    expect(db.prepare('SELECT name FROM Person WHERE id=?').get(person.id)?.name).toBe('演练')
+  } finally { db.close() }
 })

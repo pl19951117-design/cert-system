@@ -19,12 +19,11 @@ export default function SharedFilesPage() {
   const [name, setName] = useState('')
   const picker = useRef<HTMLInputElement>(null)
   const replace = useRef<number | null>(null)
-  const load = useCallback(async () => {
-    setLoading(true)
-    try { setRows(await getJSON<SharedFile[]>('/api/shared-files')); setFailed(false) }
-    catch { setFailed(true) }
-    finally { setLoading(false) }
-  }, [])
+  const load = useCallback(() =>
+    getJSON<SharedFile[]>('/api/shared-files')
+      .then(data => { setRows(data); setFailed(false) })
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false)), [])
   useEffect(() => { void load() }, [load])
 
   async function save(url: string, init: RequestInit) {

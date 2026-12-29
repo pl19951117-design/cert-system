@@ -31,15 +31,13 @@ export default function BackupPage() {
   const [staged, setStaged] = useState(false)
   const desktop = typeof window !== 'undefined' && !!window.desktop?.isDesktop
 
-  async function load() {
-    setLoading(true)
-    try {
-      const data = await getJSON<Info>('/api/backup')
-      setInfo(data)
-    } catch (e) {
-      if (String(e).includes('403') || String(e).includes('超级管理员')) setDenied(true)
-    }
-    setLoading(false)
+  function load() {
+    return getJSON<Info>('/api/backup')
+      .then(setInfo)
+      .catch(e => {
+        if (String(e).includes('403') || String(e).includes('超级管理员')) setDenied(true)
+      })
+      .finally(() => setLoading(false))
   }
 
   useEffect(() => { load() }, [])
@@ -127,9 +125,9 @@ export default function BackupPage() {
       )}
 
       <div className="filter-bar !p-4 mb-5 text-xs text-slate-500 leading-relaxed">
-        附件已改为存放在磁盘（不再占用数据库）。下方<span className="font-semibold text-slate-600">自动备份只含数据库</span>，可防误改/误删；
+        人员证件附件单独保存在磁盘中。<span className="font-semibold text-slate-600">自动备份和「立即备份」仅保存数据库。</span>
         要完整保全（含证件附件），请点<span className="font-semibold text-navy-700">「导出完整备份（含附件）」</span>，把生成的 zip 另存到 U 盘或其他电脑，以防本机损坏。
-        {desktop && '恢复：下表可恢复数据库；「从文件恢复」可选择 .db 或完整 zip（zip 会一并还原附件）。'}
+        {desktop && '在本机恢复标有「含附件」的副本时，将同时恢复配套附件。列表中的下载仅提供数据库文件。'}
         {info && <div className="mt-1 text-slate-400 break-all">备份目录：{info.backupsDir}</div>}
       </div>
 
@@ -162,7 +160,8 @@ export default function BackupPage() {
                   <tr key={b.fileName}>
                     <td className="font-mono text-xs text-slate-600">
                       {b.fileName}
-                      {isPre && <span className="badge badge-slate ml-2">恢复前自动备份</span>}
+                      {b.fileName.startsWith('pre-account-delete-') && <span className="badge badge-slate ml-2">删除账套前备份</span>}
+                      {isPre && <span className="badge badge-slate ml-2">恢复前自动备份{b.fileName.startsWith('pre-restore-full-') && '（含附件）'}</span>}
                     </td>
                     <td className="text-xs">{fmtTime(b.time)}</td>
                     <td className="text-xs tabular-nums">{fmtSize(b.size)}</td>

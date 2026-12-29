@@ -130,24 +130,24 @@ export default function TransfersPage() {
   // 已有建制/负责人（取自人员表），供表单自动补全，保证与人员表写法一致
   const [options, setOptions] = useState<{ orgs: string[]; managers: string[] }>({ orgs: [], managers: [] })
 
-  async function load() {
-    setLoading(true)
-    try {
-      setPlans(await getJSON<Plan[]>('/api/transfer-plans'))
-    } catch { setPlans([]) }
-    setLoading(false)
+  function load() {
+    return getJSON<Plan[]>('/api/transfer-plans')
+      .then(setPlans)
+      .catch(() => { /* apiFetch 已提示 */ })
+      .finally(() => setLoading(false))
   }
 
-  async function loadOptions() {
-    try {
-      const people = await getJSON<{ orgName: string | null; manager: string | null }[]>('/api/personnel')
-      const o = new Set<string>(), m = new Set<string>()
-      for (const p of people) {
-        if (p.orgName) o.add(p.orgName)
-        if (p.manager) m.add(p.manager)
-      }
-      setOptions({ orgs: [...o], managers: [...m] })
-    } catch { /* 补全不可用不影响主流程 */ }
+  function loadOptions() {
+    return getJSON<{ orgName: string | null; manager: string | null }[]>('/api/personnel')
+      .then(people => {
+        const orgs = new Set<string>(), managers = new Set<string>()
+        for (const p of people) {
+          if (p.orgName) orgs.add(p.orgName)
+          if (p.manager) managers.add(p.manager)
+        }
+        setOptions({ orgs: [...orgs], managers: [...managers] })
+      })
+      .catch(() => { /* 补全不可用不影响主流程 */ })
   }
 
   useEffect(() => { load(); loadOptions() }, [])
