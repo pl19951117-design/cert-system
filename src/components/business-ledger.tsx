@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import './business-ledger.css'
-import { Plus, RefreshCw, Search, FileText, Download, Trash2, CalendarRange, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Plus, RefreshCw, Search, X, FileText, Download, Trash2, CalendarRange, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { businessYear, matchesBusinessYear } from '@/lib/business-year-stats'
+import { businessTask, matchesBusinessTask, replaceLedgerQuery, taskDay } from '@/lib/ledger-filters'
+import { HEARING_DAYS } from '@/lib/work-items'
 import { LedgerExcel } from '@/components/ledger-excel'
 import { AttachmentPreview } from '@/components/attachment-preview'
 import { Modal } from '@/components/Modal'
@@ -41,7 +43,18 @@ function amountLabel(value: string, precision: number) {
   return integer + '.' + fraction.padEnd(precision, '0')
 }
 
-export function BusinessLedger({ kind, canWrite }: { kind: BusinessKind; canWrite: boolean }) {
+type LedgerProps = { kind: BusinessKind; canWrite: boolean }
+
+export function BusinessLedger(props: LedgerProps) {
+  const query = useSearchParams()
+  const task = businessTask(props.kind, query.get('task'))
+  const today = task === 'hearing' ? taskDay(query.get('today')) : ''
+  // A new task must not inherit a keyword, page number or modal from the previous list.
+  return <LedgerSheet key={task + today} {...props} task={task} today={today} />
+}
+
+function LedgerSheet({ kind, canWrite, task, today }: LedgerProps & { task: ReturnType<typeof businessTask>; today: string }) {
+  const taskLabel = task === 'reply' ? '整改待回复' : task === 'open' ? '未结案' : `${today} 起 ${HEARING_DAYS} 天内开庭`
   const config = CONFIG[kind]
   const safety = kind === 'safety-inspections'
   const query = useSearchParams()
@@ -81,12 +94,7 @@ export function BusinessLedger({ kind, canWrite }: { kind: BusinessKind; canWrit
     if (tableRef.current) tableRef.current.scrollTop = 0
   }
   function selectPeriod(nextYear: string, nextCategory: string) {
-    const url = new URL(window.location.href)
-    if (nextYear) url.searchParams.set('year', nextYear)
-    else url.searchParams.delete('year')
-    if (nextCategory) url.searchParams.set('category', nextCategory)
-    else url.searchParams.delete('category')
-    window.history.replaceState(null, '', url)
+    replaceLedgerQuery({ year: nextYear, category: nextCategory })
     goTo(1)
   }
   const years = useMemo(() => {
@@ -100,6 +108,7 @@ export function BusinessLedger({ kind, canWrite }: { kind: BusinessKind; canWrit
   const matches = useMemo(() => {
     const text = search.trim().toLowerCase()
     return rows.filter(row => {
+      if (!matchesBusinessTask(row, task, today)) return false
       const date = safety ? row.inspectionDate : row.hearingDate
       if (!matchesBusinessYear(date, year) || (org && row.orgName !== org) || (manager && row.manager !== manager)) return false
       if ((from && (!date || date < from)) || (to && (!date || date > to))) return false
@@ -108,7 +117,7 @@ export function BusinessLedger({ kind, canWrite }: { kind: BusinessKind; canWrit
         ...(row.reports || []).map(report => report.fileName)]
       return fields.filter(Boolean).join(' ').toLowerCase().includes(text)
     })
-  }, [rows, search, org, manager, from, to, safety, year])
+  }, [rows, search, org, manager, from, to, safety, year, task, today])
   const filtered = useMemo(() => category ? matches.filter(row => row.businessCategory === category) : matches, [category, matches])
   const projectCount = useMemo(() => safety
     ? new Set(filtered.map(row => row.projectName?.trim()).filter(Boolean)).size
@@ -119,10 +128,11 @@ export function BusinessLedger({ kind, canWrite }: { kind: BusinessKind; canWrit
   const visible = filtered.slice(offset, offset + PAGE_SIZE)
   const amounts = visible.map(row => yuanToWan(row.amount))
   const precision = Math.max(2, ...amounts.map(value => value.split('.')[1]?.length || 0))
-  const hasFilter = Boolean(search || org || manager || from || to || year || category)
+  const hasFilter = Boolean(search || org || manager || from || to || year || category || task)
   function clear() {
     setSearch(''); setOrg(''); setManager(''); setFrom(''); setTo(''); setDatesOpen(false)
-    selectPeriod('', '')
+    replaceLedgerQuery({ year: '', category: '', task: '', today: '' })
+    goTo(1)
   }
   const invalidRange = from && to && from > to
   return <div className="business-ledger">
@@ -174,6 +184,10 @@ export function BusinessLedger({ kind, canWrite }: { kind: BusinessKind; canWrit
         </div>
       </div>
       <div className="business-summary">
+        {task && <button type="button" className="business-task" aria-label={`清除待办筛选，${taskLabel}`}
+          onClick={() => replaceLedgerQuery({ task: '', today: '' })}>
+          {taskLabel}<X size={14} aria-hidden />
+        </button>}
         {safety ? <span className="business-count" aria-live="polite">{loading ? '正在加载…' : error ? '加载失败' : <>共 <b>{filtered.length}</b> 条检查记录，涉及 <b>{projectCount}</b> 个项目</>}</span>
           : <div role="group" aria-label="业务类别" className="business-categories">
             {['', ...BUSINESS_CATEGORIES].map(item => (

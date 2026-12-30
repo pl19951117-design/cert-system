@@ -11,12 +11,24 @@ import { randomBytes } from 'node:crypto'
 assert.equal(process.platform, 'win32', 'This check needs a Windows build')
 const bundle = path.resolve('release/win-unpacked')
 const resources = path.join(bundle, 'resources')
-const standalone = path.join(resources, 'standalone')
 const executable = fs.readdirSync(bundle).find(name => name.endsWith('.exe'))
 assert.ok(executable, 'Packaged Electron executable missing')
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cert-system-smoke-'))
 const database = path.join(temporary, 'smoke.db')
-fs.copyFileSync(path.join(resources, 'template.db'), database)
+// Start outside the checkout so a missing runtime dependency cannot resolve
+// through the development node_modules higher up the directory tree.
+const standalone = path.join(temporary, 'standalone')
+try {
+  fs.cpSync(path.join(resources, 'standalone'), standalone, { recursive: true })
+  fs.copyFileSync(path.join(resources, 'template.db'), database)
+  const locked = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')).packages['node_modules/next'].version
+  const bundled = JSON.parse(fs.readFileSync(path.join(standalone, 'node_modules/next/package.json'), 'utf8')).version
+  assert.equal(bundled, locked, 'Bundled Next.js differs from lockfile')
+  console.log('Checking standalone Next.js ' + bundled)
+} catch (error) {
+  fs.rmSync(temporary, { recursive: true, force: true })
+  throw error
+}
 const server = spawn(path.join(bundle, executable), [path.join(standalone, 'server.js')], {
   cwd: standalone,
   env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ELECTRON: '1', NODE_ENV: 'production',
@@ -47,7 +59,20 @@ try {
     await new Promise(resolve => setTimeout(resolve, 500))
   }
   assert.ok(ready, `Packaged server failed to start: ${logs}`)
+  const loginPage = await (await request('/login')).text()
+  const assets = [...loginPage.matchAll(/(?:href|src)="(\/_next\/static\/[^"]+)"/g)].map(match => match[1])
+  for (const [suffix, mime] of [['.css', /text\/css/], ['.js', /javascript/]]) {
+    const asset = assets.find(url => url.split('?')[0].endsWith(suffix))
+    assert.ok(asset, 'Login page did not reference ' + suffix)
+    const response = await fetch(base + asset, { signal: AbortSignal.timeout(15000), redirect: 'manual' })
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type') || '', mime)
+    assert.ok((await response.arrayBuffer()).byteLength > 0)
+  }
   const login = await request('/api/auth/login', json({ username: 'admin', password: 'admin123' }))
+  const loginCookie = login.headers.get('set-cookie') || ''
+  assert.match(loginCookie, /;\s*HttpOnly\b/i)
+  assert.doesNotMatch(loginCookie, /;\s*Secure\b/i, 'Desktop loopback uses HTTP')
   cookie = login.headers.get('set-cookie')?.split(';')[0] || ''
   assert.ok(cookie.startsWith('cert-session='), 'Login session missing')
   await request('/api/admin/accounts', json({ id: 'smoke', displayName: 'Temporary test account' }))
@@ -125,6 +150,10 @@ try {
     assert.ok([302, 303, 307, 308, 401].includes(unauthenticated.status), 'Attachment must require login')
   }
   if (process.env.CHECK_WORKSPACE_LAYOUT === '1') {
+    const work = async () => (await request('/api/work-items')).json()
+    const initial = await work()
+    assert.equal(initial.rectifications, 0, 'A replied inspection should not be pending')
+    assert.equal(initial.educationYear, Number(initial.today.slice(0, 4)) + 1)
     const orgName = '市政基础设施建设工程事业部（江南片区）'
     const people = ['林嘉宁', '陈思远', '周子恒'].map((姓名, i) => {
       const expiry = new Date()
@@ -134,6 +163,7 @@ try {
         证件编号: '苏建安〔2026〕ABC-0000000000000' + i, 有效期: expiry.toISOString().slice(0, 10),
       }
     })
+    people.push({ 姓名: '顾昭然', 归属建制: orgName, 证件类别: 'B', 证件编号: 'EDU-1', 有效期: initial.educationYear + '-12-01' })
     await request('/api/personnel/import', json(people))
     await request('/api/safety-inspections', json({
       orgName, projectName: '桥梁工程（跨江快速路）项目第三标段 S-2026-019', inspectionDate: '2026-01-12', amount: '12567890.05',
@@ -142,6 +172,42 @@ try {
       orgName, caseNo: '苏建〔2026〕民初 202600000120 号', businessCategory: '应诉', hearingDate: '2026-05-11',
       caseType: '分包合同纠纷', party: '临时样本建设工程管理有限公司', result: '未结案', amount: '456789.12',
     }))
+    // Keep these records outside the 2026 defence / dated inspection filters checked below.
+    const pending = after.find(row => row.projectName === 'Imported safety')
+    assert.ok(pending, 'Missing undated inspection fixture')
+    const upload = category => {
+      const form = new FormData()
+      form.set('file', new Blob([bytes]), category + '.txt')
+      form.set('category', category)
+      return request(`/api/safety-inspections/${pending.id}/reports`, { method: 'POST', body: form })
+    }
+    await upload('notice')
+    await request('/api/exams', json({ name: '赵亦宁', isPassed: '已通过' }))
+    const plan = await (await request('/api/transfer-plans', json({
+      direction: 'in', name: '刘启航', plannedDate: '2020-01-01',
+    }))).json()
+    const beforeHearing = await work()
+    await request('/api/legal-cases', json({
+      caseNo: '临期开庭测试', hearingDate: initial.today, result: '未结案', businessCategory: '起诉',
+    }))
+    const counts = await work()
+    const education = await (await request('/api/education?year=' + initial.educationYear)).json()
+    const due = education.rows.filter(row => !row.outOfYear && !row.attended)
+    assert.ok(due.some(row => row.name === '顾昭然'))
+    assert.deepEqual([counts.expired, counts.urgent, counts.warning], [1, 1, 1])
+    assert.equal(counts.rectifications, 1)
+    assert.equal(counts.hearings, beforeHearing.hearings + 1)
+    assert.equal(counts.openCases, 3)
+    assert.equal(counts.passedExams, 1)
+    assert.equal(counts.education, due.length)
+    assert.deepEqual([counts.transfers, counts.overdueTransfers], [1, 1])
+    const unauth = await fetch(base + '/api/work-items', { redirect: 'manual' })
+    assert.equal(unauth.status, 401)
+    const mismatch = await fetch(base + '/api/work-items', { headers: { Cookie: cookie, 'X-Ledger-Account': 'second' } })
+    assert.equal(mismatch.status, 409)
+    const empty = await (await request('/api/work-items', { headers: { Cookie: adminCookie + '; cert-account=second' } })).json()
+    for (const key of ['expired', 'urgent', 'warning', 'rectifications', 'hearings', 'openCases', 'unclassifiedHearings',
+      'passedExams', 'education', 'transfers', 'overdueTransfers']) assert.equal(empty[key], 0, 'Cross-account task: ' + key)
     const electron = createRequire(import.meta.url)('electron')
     const layout = spawn(electron, ['--user-data-dir=' + path.join(temporary, 'layout-profile'), 'scripts/check-workspace-layout.cjs'], {
       env: { ...process.env, CERT_LAYOUT_SESSION: adminCookie.slice('cert-session='.length) },
@@ -149,6 +215,11 @@ try {
     })
     const [code, signal] = await once(layout, 'exit')
     assert.equal(code, 0, 'Windows layout checks failed' + (signal ? ' (' + signal + ')' : ''))
+    await upload('reply')
+    await request('/api/transfer-plans/' + plan.id, { ...json({ status: 'done' }), method: 'PUT' })
+    const completed = await work()
+    assert.deepEqual([completed.rectifications, completed.transfers, completed.overdueTransfers], [0, 0, 0])
+    console.log('PASS: seven task categories, authentication, account isolation and completed tasks removed')
   }
   const exported = await request('/api/backup/export-full')
   assert.equal(Buffer.from(await exported.arrayBuffer()).subarray(0,2).toString(), 'PK')

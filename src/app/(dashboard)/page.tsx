@@ -1,4 +1,5 @@
 import './overview.css'
+import { WorkOverview } from '@/components/work-center'
 import { ExpiryQueue } from '@/components/expiry-queue'
 import { BusinessYearSummary } from '@/components/business-year-summary'
 import { computeBusinessYearStats } from '@/lib/business-year-stats'
@@ -15,7 +16,7 @@ import { computeCertSocialStats } from '@/lib/cert-social-stats'
 import { CHANGE_TYPES, computeMonthlyChange, reconstructTotals, todayYMD } from '@/lib/change-log-stats'
 import { Sparkline } from '@/components/sparkline'
 import { computeExamStats } from '@/lib/exam-stats'
-import { ArrowUpRight, CircleAlert, FileCheck2, ShieldCheck, Users, ArrowLeftRight, ClipboardList, CalendarDays, ChevronRight } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, FileCheck2, ShieldCheck, Users, CalendarDays } from 'lucide-react'
 
 export default async function DashboardPage() {
   if (!await getSession()) redirect('/login')
@@ -32,7 +33,7 @@ export default async function DashboardPage() {
 
   const nowDate = new Date()
   const now = nowDate.getFullYear()
-  const [people, certs, exams, inspections, transfers, legalCases] = await Promise.all([
+  const [people, certs, exams, inspections, legalCases] = await Promise.all([
     prisma.person.findMany({
       where: { accountId: account, deletedAt: null },
       select: { idCard: true, birthYear: true, socialSecurity: true, orgName: true },
@@ -47,11 +48,9 @@ export default async function DashboardPage() {
       select: { isPassed: true, certType: true, personId: true, certLinked: true, regDate: true },
     }),
     prisma.safetyInspection.findMany({ where: { accountId: account }, select: { projectName: true, inspectionDate: true } }),
-    prisma.transferPlan.findMany({ where: { accountId: account, status: 'pending' }, select: { plannedDate: true } }),
     prisma.legalCase.findMany({ where: { accountId: account }, select: { businessCategory: true, hearingDate: true } }),
   ])
   const today = todayYMD(nowDate)
-  const overdue = transfers.filter(p => p.plannedDate && p.plannedDate < today).length
   const businessStats = computeBusinessYearStats(inspections, legalCases, String(now))
   // 考试情况（报名 / 通过率 / 按类别 / 待准入人员库）
   const examStats = computeExamStats(exams)
@@ -150,18 +149,7 @@ export default async function DashboardPage() {
       <div className="overview-work">
         <ExpiryQueue rows={alertCerts} overview />
         <div className="overview-side">
-          <section className="overview-todos card-elevated">
-            <h2>待办事项</h2>
-            <Link href={examStats.pendingAdmission ? '/exams?filter=待准入' : '/exams'}>
-              <ClipboardList size={18} aria-hidden />
-              <span>考试人员准入</span><b>{examStats.pendingAdmission}</b>人<ChevronRight size={15} aria-hidden />
-            </Link>
-            <Link href="/transfers">
-              <ArrowLeftRight size={18} aria-hidden />
-              <span>转入转出登记{overdue > 0 && <small>已超期 {overdue} 条</small>}</span>
-              <b>{transfers.length}</b>条<ChevronRight size={15} aria-hidden />
-            </Link>
-          </section>
+          <WorkOverview />
           <BusinessYearSummary stats={businessStats} currentYear={String(now)} />
         </div>
       </div>
@@ -184,7 +172,7 @@ export default async function DashboardPage() {
           <div className="panel-footer">按持有人的社保情况统计<Link href="/personnel">查看人员台账<ArrowUpRight size={13} aria-hidden="true" /></Link></div>
         </section>
         <section className="card-elevated overview-table-panel">
-          <div className="panel-heading"><div><h2>考试与取证</h2><p>今年报名 {examStats.thisYear} 人次 · 已取证 {examStats.certified} 人</p></div><Link href="/exams" className="panel-text-link">查看报名<ArrowUpRight size={14} aria-hidden="true" /></Link></div>
+          <div className="panel-heading"><div><h2>考试与取证</h2><p>今年报名 {examStats.thisYear} 人次 · 已取证 {examStats.certified} 人次</p></div><Link href="/exams" className="panel-text-link">查看报名<ArrowUpRight size={14} aria-hidden="true" /></Link></div>
           <div className="exam-summary-row">
             {[
               {label:'报名人次',value:examStats.total}, {label:'待考',value:examStats.pending},
@@ -195,7 +183,10 @@ export default async function DashboardPage() {
             <thead><tr><th>类别</th><th className="text-right">报名</th><th className="text-right">待考</th><th className="text-right">通过</th><th className="text-right">未通过</th><th className="text-right">通过率</th></tr></thead>
             <tbody>{examStats.byType.length ? examStats.byType.map(row => <tr key={row.type}><td><span className="cert-type-token">{row.type}</span></td><td className="text-right">{row.total}</td><td className="text-right">{row.pending}</td><td className="text-right">{row.passed}</td><td className="text-right">{row.failed}</td><td className="text-right">{row.passed + row.failed ? `${row.passRate.toFixed(1)}%` : '—'}</td></tr>) : <tr><td colSpan={6} className="!py-10 text-center">暂无考试报名</td></tr>}</tbody>
           </AlignedTable></div>
-          <div className="panel-footer">{examStats.decided} 人次已出结果<span>整体通过率 <b>{examStats.passRate.toFixed(1)}%</b></span></div>
+          <div className="panel-footer">
+            <Link href="/exams?filter=待准入">待准入人员库 {examStats.pendingAdmission} 人次<ArrowUpRight size={13} aria-hidden /></Link>
+            <span>{examStats.decided} 人次已出结果 · 通过率 <b>{examStats.passRate.toFixed(1)}%</b></span>
+          </div>
         </section>
       </div>
 

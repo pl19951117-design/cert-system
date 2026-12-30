@@ -90,13 +90,22 @@ export type EduFilter = {
   org: string
   manager: string
   certType: string
-  /** '' 全部 | 'attended' 已参加 | 'pending' 未参加 */
-  status: '' | 'attended' | 'pending'
+  /** pending 保留历史未参加记录；due 仅含所选年度仍需参加的证件。 */
+  status: '' | 'attended' | 'pending' | 'due'
   /** '' 全部 | '01' ~ '12'，按有效期月份 */
   month: string
 }
 
 export const EMPTY_EDU_FILTER: EduFilter = { name: '', org: '', manager: '', certType: '', status: '', month: '' }
+
+export function educationView(query: Pick<URLSearchParams, 'get'>, now = new Date()) {
+  const rawYear = query.get('year')
+  const year = rawYear && /^(20[0-9]{2}|2100)$/.test(rawYear) ? Number(rawYear) : defaultEduYear(now)
+  const rawStatus = query.get('status')
+  const status: EduFilter['status'] = query.get('task') === 'pending' ? 'due'
+    : rawStatus === 'pending' || rawStatus === 'attended' ? rawStatus : ''
+  return { year, status }
+}
 
 export function hasEduFilter(f: EduFilter): boolean {
   return !!(f.name || f.org || f.manager || f.certType || f.status || f.month)
@@ -110,6 +119,7 @@ export function filterEducationRows(rows: readonly EduRow[], f: EduFilter): EduR
     if (f.certType && (r.certType || '') !== f.certType) return false
     if (f.status === 'attended' && !r.attended) return false
     if (f.status === 'pending' && r.attended) return false
+    if (f.status === 'due' && (r.attended || r.outOfYear)) return false
     // 有效期已改到别的年度的行，没有「本年度到期月份」可言，按月筛选时不显示
     if (f.month && (r.outOfYear || r.expiryDate?.slice(5, 7) !== f.month)) return false
     return true

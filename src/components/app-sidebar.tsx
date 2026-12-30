@@ -12,6 +12,7 @@ import { ChangePasswordModal } from '@/components/change-password-modal'
 import { BrandLogo } from '@/components/brand-logo'
 import { Modal } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
+import { useWorkCenter } from './work-center'
 import { toast } from '@/components/toast'
 
 const NAV = [
@@ -44,13 +45,13 @@ type Props = {
   user: { displayName: string; username: string; role: string }
   account: string
   accounts: string[]
-  /** 转入转出登记的待办数（>0 时显示角标） */
-  pendingTransfers?: number
 }
 
 const iconProps = { size: 18, strokeWidth: 1.7, 'aria-hidden': true } as const
 
-export function AppSidebar({ user, account, accounts, pendingTransfers = 0 }: Props) {
+export function AppSidebar({ user, account, accounts }: Props) {
+  const { summary, failed } = useWorkCenter()
+  const pendingTransfers = failed ? 0 : summary?.transfers ?? 0
   const pathname = usePathname()
   const router = useRouter()
   const [showChangePwd, setShowChangePwd] = useState(false)

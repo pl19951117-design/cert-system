@@ -2,7 +2,9 @@
 
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useMemo, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { replaceLedgerQuery, taskDay } from '@/lib/ledger-filters'
+import { isOverdueTransfer } from '@/lib/work-items'
 import { Modal } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { toast } from '@/components/toast'
@@ -33,11 +35,6 @@ const FIELDS = [
   { key: 'idCard', label: '身份证号' },
   { key: 'note', label: '备注', placeholder: '如：等新证下来 / 6月底离场', col: 2 },
 ] as const
-
-function todayYMD(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 
 function PlanFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, saving, options }: {
   title: string; submitLabel: string
@@ -120,7 +117,10 @@ export default function TransfersPage() {
   const router = useRouter()
   const [plans, setPlans] = useState<Plan[]>([])
   const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState<'pending' | 'done'>('pending')
+  const query = useSearchParams()
+  const task = query.get('task')
+  const tab = task === 'overdue' || task === 'done' ? task : 'pending'
+  const today = taskDay(tab === 'overdue' ? query.get('today') : null)
   const [showAdd, setShowAdd] = useState(false)
   const [form, setForm] = useState<Record<string, string>>({ direction: 'in' })
   const [editing, setEditing] = useState<Plan | null>(null)
@@ -152,9 +152,10 @@ export default function TransfersPage() {
 
   useEffect(() => { load(); loadOptions() }, [])
 
-  const rows = useMemo(() => plans.filter(p => p.status === tab), [plans, tab])
-  const pendingCount = useMemo(() => plans.filter(p => p.status === 'pending').length, [plans])
-  const today = todayYMD()
+  const pending = useMemo(() => plans.filter(p => p.status === 'pending'), [plans])
+  const overduePlans = useMemo(() => pending.filter(p => isOverdueTransfer(p, today)), [pending, today])
+  const rows = tab === 'overdue' ? overduePlans : tab === 'pending' ? pending : plans.filter(p => p.status === 'done')
+  const pendingCount = pending.length
 
   async function addPlan(e: React.FormEvent) {
     e.preventDefault()
@@ -247,15 +248,19 @@ export default function TransfersPage() {
         </button>
       </div>
 
-      <div className="filter-bar !p-1 w-fit !mb-5 flex gap-1">
-        {([['pending', `待办 ${pendingCount}`], ['done', '已完成']] as const).map(([v, label]) => (
-          <button key={v} onClick={() => setTab(v)}
-            className={`px-5 py-2 rounded-[10px] text-sm font-medium transition-all ${
+      <div className="filter-bar !p-1 w-fit !mb-5 flex flex-wrap items-center gap-1" role="group" aria-label="办理状态">
+        {([['pending', `待办 ${pendingCount}`], ['overdue', `已超期 ${overduePlans.length}`], ['done', '已完成']] as const).map(([v, label]) => (
+          <button key={v} aria-pressed={tab === v} onClick={() => {
+            setConfirmDel(null)
+            replaceLedgerQuery({ task: v === 'pending' ? '' : v, today: v === 'overdue' ? today : '' })
+          }}
+            className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
               tab === v ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
             }`}>
             {label}
           </button>
         ))}
+        {tab === 'overdue' && <span className="text-xs px-3 text-slate-500">计划日期早于 {today}</span>}
       </div>
 
       {loading ? (
@@ -266,7 +271,7 @@ export default function TransfersPage() {
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6M9 8h6m-9 12h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
           </svg>
           <div className="text-sm font-semibold text-slate-600">
-            {tab === 'pending' ? '暂无待办登记' : '暂无已完成记录'}
+            {tab === 'overdue' ? '暂无超期登记' : tab === 'pending' ? '暂无待办登记' : '暂无已完成记录'}
           </div>
           {tab === 'pending' && (
             <button onClick={() => { setShowAdd(true); setForm({ direction: 'in' }) }}
@@ -276,7 +281,7 @@ export default function TransfersPage() {
           )}
         </div>
       ) : (
-        <div className="card-elevated overflow-hidden">
+        <div className="card-elevated overflow-x-auto">
           <AlignedTable columns={['方向','姓名','归属建制','负责人','证件类别','计划日期','备注', ...(tab === 'done' ? ['完成时间'] : []), '操作']} className="w-full table-premium">
             <thead>
               <tr>
@@ -287,7 +292,7 @@ export default function TransfersPage() {
             </thead>
             <tbody>
               {rows.map(p => {
-                const overdue = p.status === 'pending' && !!p.plannedDate && p.plannedDate < today
+                const overdue = isOverdueTransfer(p, today)
                 return (
                   <tr key={p.id} className={overdue ? 'bg-red-50/30' : ''}>
                     <td>

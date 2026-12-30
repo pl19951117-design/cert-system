@@ -1,0 +1,102 @@
+.work-bell, .work-overview header, .work-overview button, .work-dialog-body header,
+.work-dialog-body button, .work-notification, .work-retry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.work-bell {
+  flex: none;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: var(--control-radius);
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink-1);
+}
+.work-bell b {
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 17px;
+  color: white;
+  background: var(--brand);
+  font-variant-numeric: tabular-nums;
+}
+.work-bell:hover, .work-overview button:hover, .work-dialog-body button:hover {
+  color: var(--brand-strong);
+  background: var(--brand-tint);
+}
+.work-bell:active, .work-dialog-body button:active, .work-overview button:active {
+  background: #cce7e5;
+}
+.work-bell:disabled, .work-dialog-body button:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+  background: transparent;
+}
+.work-overview { padding: 10px 16px 9px; }
+.work-overview header, .work-dialog-body header { justify-content: space-between; }
+.work-overview header { margin-bottom: 4px; }
+.work-overview button, .work-dialog-body button {
+  min-height: 30px;
+  padding-inline: 7px;
+  border-radius: 5px;
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 550;
+}
+.work-overview header button { margin-right: -7px; gap: 2px; }
+[data-work-list] a {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) max-content 26px 14px;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 3px 6px;
+  margin-inline: -6px;
+  color: var(--ink-1);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 5px;
+}
+[data-work-list] a:hover, [data-work-list] a:focus-visible { color: var(--brand-ink); background: #edf7f6; }
+[data-work-list] a:active { background: var(--brand-tint); }
+[data-work-list] span { display: flex; align-items: center; gap: 3px 7px; flex-wrap: wrap; }
+[data-work-list] svg:first-child, [data-work-list] b { color: var(--brand); }
+[data-work-list] b { font-size: 17px; font-weight: 650; }
+[data-work-list] em, [data-work-list] small, .work-caption {
+  font-size: 12px;
+  font-style: normal;
+  color: var(--ink-2);
+}
+[data-work-list] svg:last-child { color: var(--ink-3); }
+[data-work-list] .work-clear :is(svg, b, span) { color: var(--ink-2); }
+[data-work-list] .work-late small { color: var(--danger); font-weight: 550; }
+.work-caption { padding-block: 5px 2px; }
+.work-retry { min-height: 84px; justify-content: center; color: var(--ink-2); font-size: 13px; }
+.work-dialog-body { padding: 8px 24px 12px; }
+.work-dialog-body header { min-height: 36px; color: var(--ink-2); font-size: 13px; gap: 12px; }
+.work-dialog-body header strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 550; }
+.work-dialog-body header time { white-space: nowrap; }
+.work-dialog-body header button { flex: none; margin-left: auto; margin-right: -7px; }
+.work-dialog-body [data-work-list] a { min-height: 40px; font-size: 14px; gap: 9px; }
+.work-shortcuts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 6px; }
+.work-shortcuts a { padding-block: 4px; font-size: 13px; color: var(--brand); font-weight: 550; }
+.work-shortcuts a:hover { text-decoration: underline; }
+.work-shortcuts a:is([href*="overdue"],[href*="expired"]) { color: var(--danger); }
+.work-notification { padding-top: 9px; border-top: 1px solid var(--line); margin-top: 9px; font-size: 12px; color: var(--ink-2); }
+.work-notification button { flex: none; margin-left: auto; margin-right: -7px; }
+@media (max-height: 680px) {
+  .work-dialog-body [data-work-list] a { min-height: 33px; }
+  .work-dialog-body { padding-block: 5px 10px; }
+  .work-dialog-body header { min-height: 30px; }
+}
+@media (max-width: 820px) {
+  .work-bell span { display: none; }
+  .work-bell { padding-inline: 4px; }
+}
+@media (max-width: 520px) {
+  .work-dialog-body { padding-inline: 16px; }
+  .work-bell { gap: 2px; }
+  .work-dialog-body [data-work-list] a { gap: 5px; }
+}

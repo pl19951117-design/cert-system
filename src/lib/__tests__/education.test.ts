@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx'
 import { parseLedgerSheet } from '../ledger-excel'
 import {
   buildEducationExportRows, buildEducationRows, buildEducationSummaryRows, computeEducationStats,
-  defaultEduYear, EMPTY_EDU_FILTER, filterEducationRows, groupEducationRows,
+  defaultEduYear, educationView, EMPTY_EDU_FILTER, filterEducationRows, groupEducationRows,
   type EduPerson, type EduRecord,
 } from '../education'
 
@@ -63,6 +63,18 @@ describe('filterEducationRows', () => {
   it('登记状态', () => {
     expect(filterEducationRows(rows, { ...EMPTY_EDU_FILTER, status: 'attended' }).map(r => r.certId)).toEqual([11, 31])
     expect(filterEducationRows(rows, { ...EMPTY_EDU_FILTER, status: 'pending' }).map(r => r.certId)).toEqual([21])
+  })
+
+  it('看板待办按传入年度排除已延期的历史记录，普通未参加筛选继续保留这些记录', () => {
+    const now = new Date(2025, 11, 29)
+    const view = educationView(new URLSearchParams('year=2027&task=pending'), now)
+    expect(view).toEqual({ year: 2027, status: 'due' })
+    expect(educationView(new URLSearchParams('year=2050x&task=other'), now)).toEqual({ year: 2026, status: '' })
+    const changed = rows.map(row => row.outOfYear ? { ...row, attended: false } : row)
+    const due = filterEducationRows(changed, { ...EMPTY_EDU_FILTER, status: view.status })
+    expect(due.map(r => r.certId)).toEqual([21])
+    expect(buildEducationExportRows(due).map(row => row['证件编号'])).toEqual(['NO21'])
+    expect(filterEducationRows(changed, { ...EMPTY_EDU_FILTER, status: 'pending' }).map(r => r.certId)).toEqual([21, 31])
   })
 
   it('到期月份：不含有效期已改到别的年度的行', () => {

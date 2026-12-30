@@ -1,138 +1,99 @@
 'use client'
 
-import { accountFetch } from '@/lib/api'
-import { useEffect, useState } from 'react'
-import { usePathname, useRouter } from 'next/navigation'
-import { certStatus } from '@/lib/cert-status'
-import { todayYMD } from '@/lib/change-log-stats'
-import { Modal } from '@/components/Modal'
-import { AlertTriangle } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Bell, BellOff } from 'lucide-react'
+import { reminderBody, reminderKeys, shouldRemind } from '@/lib/work-reminders'
+import type { WorkSummary } from '@/lib/work-items'
 
-type Cert = { id: number; expiryDate: string | null }
-type Counts = { expired: number; urgent: number; warning: number }
-type PlanLite = { status: string; plannedDate: string | null }
+function read(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
 
-function notify(c: Counts) {
-  try {
-    if (typeof Notification === 'undefined') return
-    const body = `已过期 ${c.expired} 张 · 30天内到期 ${c.urgent} 张 · 31–90天 ${c.warning} 张`
-    const fire = () => new Notification('证件到期提醒', { body })
-    if (Notification.permission === 'granted') fire()
-    else if (Notification.permission !== 'denied') {
-      Notification.requestPermission().then(p => { if (p === 'granted') fire() })
-    }
-  } catch {
-    /* 通知不可用时静默 */
+function permission() {
+  return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
+}
+
+function subscribe(update: () => void) {
+  window.addEventListener('focus', update)
+  window.addEventListener('storage', update)
+  window.addEventListener('work-preference', update)
+  return () => {
+    window.removeEventListener('focus', update)
+    window.removeEventListener('storage', update)
+    window.removeEventListener('work-preference', update)
   }
 }
 
-export function StartupReminder() {
-  const router = useRouter()
-  const pathname = usePathname()
-  const [counts, setCounts] = useState<Counts | null>(null)
-  const [overdueTransfers, setOverdueTransfers] = useState(0)
-  const [show, setShow] = useState(false)
+function usePreference(key: string) {
+  return useSyncExternalStore(subscribe, () => read(key) === '1' ? 'off' : permission(), () => 'unsupported')
+}
 
+// 程序运行期间按用户、账套和业务日期去重。网络失败或系统拒绝通知时仍可用站内待办。
+export function StartupReminder({ userId, account, summary, onOpen }: {
+  userId: number; account: string; summary: WorkSummary | null; onOpen: () => void
+}) {
+  const { muted, shown } = reminderKeys(userId, account)
+  const preference = usePreference(muted)
+  const sent = useRef<string | null>(null)
+  const active = useRef<Notification | null>(null)
+  useEffect(() => () => {
+    active.current?.close()
+    active.current = null
+  }, [])
   useEffect(() => {
-    if (sessionStorage.getItem('cert-reminder-shown')) return
-    const controller = new AbortController()
-    const { signal } = controller
-    ;(async () => {
+    if (!summary || preference !== 'granted' || !reminderBody(summary)) {
+      active.current?.close()
+      active.current = null
+      return
+    }
+    // 短暂延后，避免切换账套或卸载时发送上一页的消息。
+    const timer = window.setTimeout(() => {
+      if (!shouldRemind(summary, read(muted) === '1', sent.current ?? read(shown))) return
       try {
-        const [certs, plans] = await Promise.all([
-          accountFetch('/api/alerts', { signal }).then(r => r.json()).catch(() => []) as Promise<Cert[]>,
-          accountFetch('/api/transfer-plans', { signal }).then(r => r.json()).catch(() => []) as Promise<PlanLite[]>,
-        ])
-
-        if (signal.aborted) return
-        sessionStorage.setItem('cert-reminder-shown', '1')
-        const now = new Date()
-        const c: Counts = { expired: 0, urgent: 0, warning: 0 }
-        if (Array.isArray(certs)) {
-          for (const cert of certs) {
-            const status = certStatus(cert.expiryDate, now)
-            if (status !== 'ok' && status !== 'none') c[status]++
-          }
+        const message = new Notification('证件管理系统 · 工作提醒', {
+          body: reminderBody(summary), tag: 'cert-work-reminder',
+        })
+        active.current = message
+        message.onclick = () => {
+          window.focus()
+          message.close()
+          onOpen()
         }
+        sent.current = summary.today
+        localStorage.setItem(shown, summary.today)
+      } catch { /* 系统通知或本地存储不可用时，保留站内提醒 */ }
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [summary, preference, shown, muted, onOpen])
+  return null
+}
 
-        // 转入转出登记：超过计划日期还未办的待办
-        const today = todayYMD(now)
-        const overdue = Array.isArray(plans)
-          ? plans.filter(p => p.status === 'pending' && p.plannedDate && p.plannedDate < today).length
-          : 0
-
-        const hasCertAlerts = c.expired + c.urgent + c.warning > 0
-        if (!hasCertAlerts && overdue === 0) return
-
-        if (hasCertAlerts) setCounts(c)
-        setOverdueTransfers(overdue)
-        // 总览已列出全部预警和超期转入转出，不遮挡正在查看的清单。
-        if (pathname !== '/') setShow(true)
-        if (c.expired + c.urgent > 0) notify(c)
-      } catch {
-        /* 静默 */
+export function ReminderSwitch({ userId, account }: {userId: number; account: string}) {
+  const { muted } = reminderKeys(userId, account)
+  const preference = usePreference(muted)
+  const enabled = preference === 'granted'
+  const [error, setError] = useState('')
+  const toggle = useCallback(async () => {
+    try {
+      if (!enabled && permission() === 'default') await Notification.requestPermission()
+      if (!enabled && permission() !== 'granted') {
+        setError('请在系统或浏览器设置中允许通知')
+      } else {
+        if (enabled) localStorage.setItem(muted, '1')
+        else localStorage.removeItem(muted)
+        setError('')
       }
-    })()
-    return () => controller.abort()
-  }, [pathname])
-
-  if (!show) return null
-
-  const total = counts ? counts.expired + counts.urgent + counts.warning : 0
-  const close = () => setShow(false)
-
+      window.dispatchEvent(new Event('work-preference'))
+    } catch { setError('无法保存提醒偏好，请检查本机通知和存储权限') }
+  }, [enabled, muted])
+  const unavailable = preference === 'unsupported' || preference === 'denied'
   return (
-    <Modal title="启动提醒" onClose={close} size="sm" closeOnBackdrop>
-        <div className="px-6 pt-6 pb-2 flex items-start gap-3">
-          <div className="w-10 h-10 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-center flex-shrink-0">
-            <AlertTriangle size={20} strokeWidth={1.7} className="text-amber-600" aria-hidden="true" />
-          </div>
-          <div>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              {total > 0 && `有 ${total} 张证件需要关注`}
-              {total > 0 && overdueTransfers > 0 && ' · '}
-              {overdueTransfers > 0 && `${overdueTransfers} 条转入转出登记已超期`}
-            </p>
-          </div>
-        </div>
-
-        {counts && (
-          <div className="px-6 py-3 grid grid-cols-3 gap-3">
-            <div className="rounded-lg border border-slate-200 bg-white p-3 text-center">
-              <div className="text-2xl font-bold text-red-600 tabular-nums">{counts.expired}</div>
-              <div className="text-xs text-slate-500 mt-0.5">已过期</div>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-white p-3 text-center">
-              <div className="text-2xl font-bold text-orange-600 tabular-nums">{counts.urgent}</div>
-              <div className="text-xs text-slate-500 mt-0.5">30 天内</div>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-white p-3 text-center">
-              <div className="text-2xl font-bold text-amber-600 tabular-nums">{counts.warning}</div>
-              <div className="text-xs text-slate-500 mt-0.5">31–90 天</div>
-            </div>
-          </div>
-        )}
-
-        {overdueTransfers > 0 && (
-          <div className="px-6 pb-2">
-            <button
-              onClick={() => { close(); router.push('/transfers') }}
-              className="w-full flex items-center justify-between rounded-xl border border-red-100 bg-red-50/60 px-4 py-3 hover:bg-red-50 transition-colors"
-            >
-              <span className="text-xs font-semibold text-red-600">
-                {overdueTransfers} 条转入/转出登记已超过计划日期
-              </span>
-              <span className="text-xs text-red-400">去处理 →</span>
-            </button>
-          </div>
-        )}
-
-        <div className="px-6 pb-6 pt-2 flex gap-3">
-          <button onClick={close} className="btn-secondary flex-1">知道了</button>
-          {total > 0 && (
-            <button onClick={() => { close(); router.push('/alerts') }} className="btn-primary flex-1">查看预警清单</button>
-          )}
-        </div>
-    </Modal>
+    <div className="work-notification">
+      <span role="status">{error || (unavailable ? '系统通知不可用，可在此查看待办' : '紧急事项每天提醒一次，仅限本机当前账套')}</span>
+      <button type="button" onClick={toggle} disabled={unavailable} aria-pressed={enabled}>
+        {enabled ? <Bell size={15} aria-hidden /> : <BellOff size={15} aria-hidden />}
+        {enabled ? '已开启通知' : '开启通知'}
+      </button>
+    </div>
   )
 }

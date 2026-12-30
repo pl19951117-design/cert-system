@@ -107,6 +107,83 @@ async function inspect(page, interact) {
   return result
 }
 
+// Check the task entry points on the smallest viewport after the sizing checks.
+async function inspectTasks() {
+  async function until(test, detail) {
+    const deadline = performance.now() + 10000
+    while (!test()) {
+      if (performance.now() >= deadline) throw new Error('Task centre: ' + detail)
+      await new Promise(resolve => setTimeout(resolve, 60))
+    }
+  }
+  const summary = await (await fetch('/api/work-items')).json()
+  const { today, educationYear } = summary
+  const expected = {
+    alerts: ['/alerts', {}],
+    reply: ['/safety-inspections', { task: 'reply' }],
+    hearing: ['/legal-cases', { task: 'hearing', today }],
+    open: ['/legal-cases', { task: 'open' }],
+    exam: ['/exams', { filter: '已通过' }],
+    education: ['/education', { year: String(educationYear), task: 'pending' }],
+    transfer: ['/transfers', { task: 'pending' }],
+  }
+  const checkLinks = list => {
+    for (const [key, [path, params]] of Object.entries(expected)) {
+      const link = list.querySelector(`a[data-task="${key}"]`)
+      if (!link || !link.getClientRects().length || link.pathname !== path) throw new Error('Missing task link: ' + key)
+      const query = new URL(link.href).searchParams
+      for (const [name, value] of Object.entries(params)) {
+        if (query.get(name) !== value) throw new Error('Incorrect task filter: ' + key + '/' + name)
+      }
+    }
+  }
+  const bell = () => document.querySelector('button[data-work-bell]')
+  const dialog = () => document.querySelector('[role="dialog"]')
+  const home = () => document.querySelector('#main-content [data-work-list]')
+  await until(() => home()?.querySelector('a[data-task="reply"]') && bell() && !bell().disabled, 'missing task summary')
+  checkLinks(home())
+  const r = bell().getBoundingClientRect()
+  if (r.left < 0 || r.right > innerWidth + 1 || !bell().contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)))
+    throw new Error('Toolbar notification button is obscured')
+  const open = async () => {
+    bell().click()
+    await until(() => dialog()?.querySelector('[data-work-list] a[data-task="reply"]'), 'notification dialog did not open')
+    if (dialog().scrollWidth > dialog().clientWidth + 2) throw new Error('Notification dialog overflows')
+    checkLinks(dialog().querySelector('[data-work-list]'))
+  }
+  await open()
+  await until(() => dialog()?.contains(document.activeElement), 'dialog did not receive keyboard focus')
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await until(() => !dialog(), 'Escape did not close notification dialog')
+  await open()
+  dialog().querySelector('a[data-task="reply"]').click()
+  await until(() => {
+    const rows = document.querySelectorAll('#main-content .record-table tbody tr')
+    return !dialog() && location.pathname === '/safety-inspections' && new URLSearchParams(location.search).get('task') === 'reply' &&
+      rows.length === 1 && rows[0].textContent.includes('Imported safety')
+  }, 'expected only the inspection awaiting a reply')
+  // Exercise actual navigation, including two task filters on the same legal ledger.
+  for (const [key, sample, count] of [
+    ['hearing', '临期开庭测试', summary.hearings],
+    ['open', 'Imported legal', summary.openCases],
+    ['exam', '赵亦宁', summary.passedExams],
+    ['education', '顾昭然', summary.education],
+    ['transfer', '刘启航', summary.transfers],
+    ['alerts', '陈思远', summary.expired + summary.urgent + summary.warning],
+  ]) {
+    await open()
+    const link = dialog().querySelector('[data-task="' + key + '"]')
+    if (Number(link.querySelector('b').textContent) !== count) throw new Error('Incorrect count for ' + key)
+    link.click()
+    await until(() => {
+      if (dialog() || location.pathname !== expected[key][0]) return false
+      const rows = [...document.querySelectorAll('#main-content table tbody tr:not(.group-row)')]
+      return rows.length === count && rows.some(row => row.textContent.includes(sample))
+    }, 'unexpected records after following ' + key)
+  }
+  return { visited: Object.keys(expected).length, links: Object.keys(expected).length, width: innerWidth, height: innerHeight, scale: devicePixelRatio, replyRows: 1 }
+}
+
 async function checkWorkspace() {
   assert.ok(sessionToken && process.env.CHECK_WORKSPACE_LAYOUT === '1', 'Use the isolated Windows smoke test')
   const win = new BrowserWindow({
@@ -117,7 +194,8 @@ async function checkWorkspace() {
   await contents.session.cookies.set({ url: origin, name: 'cert-session', value: sessionToken, httpOnly: true })
   await contents.session.cookies.set({ url: origin, name: 'cert-account', value: 'smoke' })
   await win.loadURL(origin + '/login')
-  await contents.executeJavaScript("sessionStorage.setItem('cert-reminder-shown', '1')")
+  contents.session.setPermissionCheckHandler(() => false)
+  contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
   contents.debugger.attach('1.3')
   for (const page of pages) {
     for (const [i, viewport] of windows.entries()) {
@@ -134,6 +212,9 @@ async function checkWorkspace() {
       assert.deepEqual(result.issues, [])
     }
   }
+  await win.loadURL(origin + '/')
+  const tasks = await contents.executeJavaScript(`(${inspectTasks})()`)
+  console.log('WINDOWS_TASKS ' + JSON.stringify(tasks))
   contents.debugger.detach()
   win.destroy()
 }

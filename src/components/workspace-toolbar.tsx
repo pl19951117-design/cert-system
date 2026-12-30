@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore, useTransition } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { ChevronDown, ChevronRight, PanelLeft, Search, Building2 } from 'lucide-react'
+import { WorkBell } from './work-center'
 import { OPEN_PALETTE_EVENT } from '@/components/command-palette'
 
 const TITLES: Record<string, string> = {
@@ -70,6 +71,7 @@ export function WorkspaceToolbar({ account, accounts }: { account: string; accou
         <Search size={16} strokeWidth={1.7} aria-hidden="true" />
         <span>搜索人员、证件编号或页面</span><kbd>Ctrl K</kbd>
       </button>
+      <WorkBell disabled={!account || switching} />
     </header>
   )
 }

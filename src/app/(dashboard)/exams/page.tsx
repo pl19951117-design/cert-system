@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { apiFetch, getJSON } from '@/lib/api'
 import { toast } from '@/components/toast'
+import { replaceLedgerQuery } from '@/lib/ledger-filters'
 import { EXAM_STATUS, canAdmit } from '@/lib/exam-stats'
 import { AdmitModal } from './_components/AdmitModal'
 
@@ -132,11 +133,11 @@ export default function ExamsPage() {
   const [editingExam, setEditingExam] = useState<Exam | null>(null)
   const [editForm, setEditForm] = useState<Record<string, string>>({})
   const [confirmDel, setConfirmDel] = useState<number | null>(null)
-  const search = useSearchParams()
-  const [statusFilter, setStatusFilter] = useState(() => {
-    const value = search.get('filter')
-    return value && (value === PENDING_ADMIT || STATUS_OPTIONS.includes(value)) ? value : ''
-  })
+  const requested = useSearchParams().get('filter')
+  const statusFilter = requested && (requested === PENDING_ADMIT || STATUS_OPTIONS.includes(requested)) ? requested : ''
+  function setStatusFilter(filter: string) {
+    replaceLedgerQuery({ filter })
+  }
   const [people, setPeople] = useState<PersonLite[]>([])
   const [admitting, setAdmitting] = useState<Exam | null>(null)
 
@@ -153,14 +154,7 @@ export default function ExamsPage() {
       .catch(() => setPeople([]))
   }
 
-  useEffect(() => {
-    load(); loadPeople()
-    // 看板「去处理」跳转：/exams?filter=待准入
-    const f = new URLSearchParams(window.location.search).get('filter')
-    if (f && (f === PENDING_ADMIT || STATUS_OPTIONS.includes(f))) {
-      window.history.replaceState(null, '', '/exams')
-    }
-  }, [])
+  useEffect(() => { load(); loadPeople() }, [])
 
   const pendingAdmitCount = exams.filter(canAdmit).length
   const filtered = statusFilter === PENDING_ADMIT ? exams.filter(canAdmit)
@@ -216,7 +210,7 @@ export default function ExamsPage() {
         <div className="flex-1">
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">考试报名</h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            共 {exams.length} 条记录{pendingAdmitCount > 0 && <> · <span className="text-navy-700 font-semibold">{pendingAdmitCount} 人通过待准入</span></>}
+            共 {exams.length} 条记录{statusFilter && <> · {statusFilter} {filtered.length} 条</>}{pendingAdmitCount > 0 && <> · <span className="text-navy-700 font-semibold">{pendingAdmitCount} 人通过待准入</span></>}
           </p>
         </div>
         <LedgerExcel kind="exams" rows={filtered} canWrite={canWrite} onChanged={() => void load()} />
@@ -226,12 +220,12 @@ export default function ExamsPage() {
         </button>}
       </div>
 
-      <div className="filter-bar flex items-center gap-3">
-        <div className="flex gap-1 bg-slate-100 p-1 rounded-lg">
-          <button onClick={() => setStatusFilter('')}
+      <div className="filter-bar flex flex-wrap items-center gap-3" role="group" aria-label="报名状态">
+        <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-lg">
+          <button aria-pressed={!statusFilter} onClick={() => setStatusFilter('')}
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${!statusFilter ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>全部</button>
           {STATUS_OPTIONS.map(s => (
-            <button key={s} onClick={() => setStatusFilter(s === statusFilter ? '' : s)}
+            <button key={s} aria-pressed={statusFilter === s} onClick={() => setStatusFilter(s === statusFilter ? '' : s)}
               className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${statusFilter === s ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{s}</button>
           ))}
         </div>
@@ -249,7 +243,7 @@ export default function ExamsPage() {
       ) : filtered.length === 0 ? (
         <div className="card-elevated p-12 text-center">
           <div className="text-sm font-semibold text-slate-600">
-            {statusFilter === PENDING_ADMIT ? '没有待准入的人员，考试通过的都已在人员库中' : '暂无报名记录'}
+            {statusFilter ? `暂无“${statusFilter}”的报名记录` : '暂无报名记录'}
           </div>
         </div>
       ) : (

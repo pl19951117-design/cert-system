@@ -7,6 +7,8 @@ import { LedgerExcel } from '@/components/ledger-excel'
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
+import { replaceLedgerQuery } from '@/lib/ledger-filters'
 import { RefreshCw } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { certExpiry, remainingText } from '@/lib/cert-status'
@@ -17,7 +19,7 @@ import { TableRowSkeleton } from '@/components/Skeleton'
 import { Spinner } from '@/components/Spinner'
 import { todayYMD } from '@/lib/change-log-stats'
 import {
-  buildEducationExportRows, buildEducationSummaryRows, computeEducationStats, defaultEduYear, eduYearOptions,
+  buildEducationExportRows, buildEducationSummaryRows, computeEducationStats, educationView, eduYearOptions,
   EMPTY_EDU_FILTER, filterEducationRows, groupEducationRows, hasEduFilter,
   type EduFilter, type EduRow, type EduStats,
 } from '@/lib/education'
@@ -129,13 +131,19 @@ function RegisterModal({ target, year, onClose, onDone }: {
 }
 
 export default function EducationPage() {
-  const years = useMemo(() => eduYearOptions(), [])
-  const [year, setYear] = useState(defaultEduYear)
+  const { year, status } = educationView(useSearchParams())
+  // Start a fresh selection when entering a task so a prior bulk selection cannot leak in.
+  return <EducationList key={status === 'due' ? `due-${year}` : 'all'} year={year} status={status} />
+}
+
+function EducationList({ year, status }: { year: number; status: EduFilter['status'] }) {
+  const years = useMemo(() => [...new Set([...eduYearOptions(), year])].sort(), [year])
   const [data, setData] = useState<{ year: number; rows: EduRow[] } | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [failedYear, setFailedYear] = useState<number | null>(null)
   const [canEdit, setCanEdit] = useState(false)
-  const [filter, setFilter] = useState<EduFilter>(EMPTY_EDU_FILTER)
+  const [fields, setFields] = useState(EMPTY_EDU_FILTER)
+  const filter = useMemo(() => ({ ...fields, status }), [fields, status])
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [target, setTarget] = useState<RegisterTarget | null>(null)
   const [groupMode, setGroupMode] = useState<'auto' | 'open' | 'closed'>('auto')
@@ -172,12 +180,16 @@ export default function EducationPage() {
   const openCount = groups.filter(g => isOpen(g.org)).length
 
   function changeYear(y: number) {
-    setYear(y)
+    replaceLedgerQuery({ year: String(y) })
     setSelected(new Set())
     setGroupMode('auto'); setGroupOverrides(new Map())
   }
   function updateFilter(patch: Partial<EduFilter>) {
-    setFilter(f => ({ ...f, ...patch }))
+    if (patch.status !== undefined) {
+      const due = patch.status === 'due'
+      replaceLedgerQuery({ task: due ? 'pending' : '', status: due ? '' : patch.status })
+    }
+    setFields(f => ({ ...f, ...patch }))
     setSelected(new Set())                        // 避免批量登记到看不见的行
     setGroupMode('auto'); setGroupOverrides(new Map())
   }
@@ -211,7 +223,9 @@ export default function EducationPage() {
         <div className="page-header-bar" />
         <div className="flex-1">
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">继续教育</h1>
-          <p className="text-xs text-slate-400 mt-0.5">有效期在 {year} 年内到期的证件，需在到期前完成继续教育</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {status === 'due' ? `待办 · ${year} 年到期且未参加，已延期至其他年度的证件不计入` : `有效期在 ${year} 年内到期的证件，需在到期前完成继续教育`}
+          </p>
         </div>
         <div className="self-center flex flex-wrap items-center gap-3">
           <div className="segmented" role="group" aria-label="到期年度">
@@ -286,6 +300,7 @@ export default function EducationPage() {
             <label htmlFor="edu-f-status" className="block text-[10px] font-bold text-slate-400 tracking-widest mb-1">登记状态</label>
             <select id="edu-f-status" value={filter.status} onChange={e => updateFilter({ status: e.target.value as EduFilter['status'] })} className="input-refined !py-2 !px-3 text-sm">
               <option value="">全部</option>
+              <option value="due">待办 · 当年未参加</option>
               <option value="pending">未参加</option>
               <option value="attended">已参加</option>
             </select>
@@ -306,9 +321,9 @@ export default function EducationPage() {
       {/* 名单 */}
       <div className="card-elevated overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-[var(--line)] min-h-[52px]">
-          {selected.size > 0 ? (
+          {selectedRows.length > 0 ? (
             <>
-              <span className="text-xs font-semibold text-navy-800">已选 {selected.size} 本</span>
+              <span className="text-xs font-semibold text-navy-800">已选 {selectedRows.length} 本</span>
               <button onClick={() => setTarget({ rows: selectedRows, batch: true })}
                 className="px-3 py-1.5 rounded-lg bg-navy-700 hover:bg-navy-800 text-white text-xs font-semibold transition-colors">
                 批量登记
