@@ -111,4 +111,59 @@ export async function ensureSoftDeleteSchema(): Promise<void> {
   "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "SharedFile_accountId_id_idx" ON "SharedFile"("accountId","id")`)
+  await ensureBusinessSchema()
+}
+
+// Existing desktop installations start directly from their SQLite file.
+// Use the same additive definitions as the migration in one restart-safe transaction.
+export async function ensureBusinessSchema() {
+  await prisma.$transaction(async tx => {
+    const replyDeadlineColumns = await tx.$queryRawUnsafe<{ name: string }[]>('PRAGMA table_info("SafetyInspection")')
+    if (!replyDeadlineColumns.some(c => c.name === 'replyDeadline')) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "SafetyInspection" ADD COLUMN "replyDeadline" TEXT`)
+    }
+    await tx.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "CertFollowUp" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "certId" INTEGER NOT NULL,
+        "expiryDate" TEXT NOT NULL,
+        "status" TEXT NOT NULL,
+        "notifiedAt" TEXT,
+        "handler" TEXT NOT NULL,
+        "note" TEXT,
+        "recordedBy" TEXT NOT NULL,
+        "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "CertFollowUp_certId_fkey" FOREIGN KEY ("certId") REFERENCES "Certificate" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`)
+    await tx.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "LegalEvent" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "caseId" INTEGER NOT NULL,
+        "kind" TEXT NOT NULL,
+        "date" TEXT NOT NULL,
+        "note" TEXT,
+        "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "LegalEvent_caseId_fkey" FOREIGN KEY ("caseId") REFERENCES "LegalCase" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`)
+    await tx.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "LegalFile" (
+        "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+        "caseId" INTEGER NOT NULL,
+        "category" TEXT NOT NULL,
+        "fileName" TEXT NOT NULL,
+        "mimeType" TEXT NOT NULL,
+        "fileSize" INTEGER NOT NULL,
+        "fileData" BLOB NOT NULL,
+        "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "LegalFile_caseId_fkey" FOREIGN KEY ("caseId") REFERENCES "LegalCase" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`)
+    const reminderDaysColumns = await tx.$queryRawUnsafe<{ name: string }[]>('PRAGMA table_info("Account")')
+    if (!reminderDaysColumns.some(c => c.name === 'reminderDays')) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "Account" ADD COLUMN "reminderDays" INTEGER NOT NULL DEFAULT 30`)
+    }
+    const employmentStatusColumns = await tx.$queryRawUnsafe<{ name: string }[]>('PRAGMA table_info("Person")')
+    if (!employmentStatusColumns.some(c => c.name === 'employmentStatus')) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "Person" ADD COLUMN "employmentStatus" TEXT NOT NULL DEFAULT '在职'`)
+    }
+    await tx.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "CertFollowUp_certId_expiryDate_id_idx" ON "CertFollowUp"("certId", "expiryDate", "id")`)
+    await tx.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "LegalEvent_caseId_date_idx" ON "LegalEvent"("caseId", "date")`)
+    await tx.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "LegalFile_caseId_idx" ON "LegalFile"("caseId")`)
+  })
 }

@@ -4,7 +4,8 @@ import { recordCertHistory, recordChange, logOp } from '@/lib/audit'
 import { CHANGE_TYPES } from '@/lib/change-log-stats'
 import { EXAM_STATUS } from '@/lib/exam-stats'
 import type { SessionUser } from '@/lib/auth'
-import type { ExamInput } from '@/server/exams/schemas'
+import { renewalSnapshot, type ExamInput, type ExamSnapshot, type RenewalSnapshot } from '@/server/exams/schemas'
+import { checkExamSnapshot } from '@/server/exams/results'
 import { httpErrors } from '@/server/http'
 
 const issuedFields = ['personId', 'certId', 'name', 'idCard', 'certType', 'certNo', 'issueDate', 'expiryDate', 'issuer'] as const
@@ -18,20 +19,42 @@ function checkIssuedEdit(previous: Exam, input: ExamInput) {
   }
 }
 
-export async function checkNewCertificate(tx: Prisma.TransactionClient, personId: number, certNo?: string | null) {
-  if (!certNo) return
-  const duplicate = await tx.certificate.findFirst({
-    where: { personId, certNo, deletedAt: null }, select: { id: true },
+function normalized(s?: string | null) { return s?.trim().toUpperCase() || '' }
+
+export function checkExamIdentity(examCard?: string | null, personCard?: string | null) {
+  if (normalized(examCard) && normalized(personCard) && normalized(examCard) !== normalized(personCard)) {
+    throw httpErrors.conflict('身份证号与所选人员不一致，请先核对报名资料')
+  }
+}
+
+export async function checkNewCertificate(
+  tx: Prisma.TransactionClient, personId: number, certNo?: string | null, certType?: string | null, targetId?: number,
+) {
+  const number = normalized(certNo)
+  const type = normalized(certType)
+  if (!number && !type) return
+  const existing = await tx.certificate.findMany({
+    where: { personId, deletedAt: null },
+    select: { id: true, certNo: true, certType: true },
   })
-  if (duplicate) throw httpErrors.conflict('该人员已有同编号证件，请在报名记录中选择对应的续证目标')
+  if (number && existing.some(c => c.id !== targetId && normalized(c.certNo) === number)) {
+    throw httpErrors.conflict('该人员已有同编号证件，请在报名记录中选择对应的续证目标')
+  }
+  if (!number && !targetId && type && existing.some(c => normalized(c.certType) === type)) {
+    throw httpErrors.conflict('已有同类证件，请选择续证目标或填写新证件编号')
+  }
 }
 
 // Keep the exam, certificate, history and ledger in a single SQLite transaction.
 // The returned row includes the final link, so a retry cannot create a second certificate for this exam.
-export async function saveExam(input: ExamInput, accountId: string, actor: SessionUser, id?: number) {
+export async function saveExam(
+  input: ExamInput, accountId: string, actor: SessionUser,
+  id?: number, { expected, expectedTarget }: { expected?: ExamSnapshot; expectedTarget?: RenewalSnapshot } = {},
+) {
   return prisma.$transaction(async tx => {
     const previous = id ? await tx.exam.findFirst({ where: { id, accountId } }) : null
     if (id && !previous) throw httpErrors.notFound('报名记录不存在')
+    if (previous) checkExamSnapshot(previous, expected)
     if (previous?.certLinked) {
       checkIssuedEdit(previous, input)
       return tx.exam.update({
@@ -46,17 +69,23 @@ export async function saveExam(input: ExamInput, accountId: string, actor: Sessi
       select: { id: true, name: true, idCard: true, orgName: true, manager: true },
     }) : null
     if (personId && !person) throw httpErrors.notFound('关联人员不存在或已删除')
+    if (person) checkExamIdentity(input.idCard, person.idCard)
     const target = certId && person ? await tx.certificate.findFirst({
       where: { id: certId, personId: person.id, deletedAt: null },
     }) : null
     if (certId && !target) throw httpErrors.badRequest('请选择该人员名下有效的续证目标')
+    if (expectedTarget) {
+      const fields = Object.keys(renewalSnapshot.shape) as (keyof RenewalSnapshot)[]
+      if (!target || fields.some(key => target[key] !== expectedTarget[key])) {
+        throw httpErrors.conflict('续证目标已变更，请刷新后重新核对')
+      }
+    }
 
     const exam = previous
       ? await tx.exam.update({ where: { id: previous.id, accountId, certLinked: false }, data: input })
       : await tx.exam.create({ data: { ...input, accountId } })
     if (!person || exam.isPassed !== EXAM_STATUS.CERTIFIED) return exam
 
-    if (!target) await checkNewCertificate(tx, person.id, input.certNo)
     const data = {
       certType: input.certType ?? target?.certType ?? null,
       certNo: input.certNo ?? target?.certNo ?? null,
@@ -65,6 +94,7 @@ export async function saveExam(input: ExamInput, accountId: string, actor: Sessi
       issuer: input.issuer ?? target?.issuer ?? null,
     }
     if (!target && !Object.values(data).some(Boolean)) throw httpErrors.badRequest('生成证件前请填写证件资料')
+    await checkNewCertificate(tx, person.id, data.certNo, data.certType, target?.id)
     const cert = target
       ? await tx.certificate.update({ where: { id: target.id, personId: person.id, deletedAt: null }, data })
       : await tx.certificate.create({ data: { ...data, personId: person.id } })

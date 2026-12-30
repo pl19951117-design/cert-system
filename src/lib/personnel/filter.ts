@@ -15,13 +15,13 @@ export type PersonnelView = {
 
 export const EMPTY_FILTERS: FilterState = {
   org: '', manager: '', name: '', education: '', engineer: '', age: '',
-  social: '', certTypes: [], certStatus: '',
+  employment: '', social: '', certTypes: [], certStatus: '',
 }
 
 export function hasAnyFilter(f: FilterState): boolean {
   return !!(
     f.org || f.manager || f.name || f.education || f.engineer || f.age ||
-    f.social || f.certTypes.length || f.certStatus
+    f.employment || f.social || f.certTypes.length || f.certStatus
   )
 }
 
@@ -59,6 +59,7 @@ export function derivePersonnelView(
       else if (f.age === '51-60' && (age < 51 || age > 60)) continue
       else if (f.age === '60+'   && age <= 60)              continue
     }
+    if (f.employment && (p.employmentStatus ?? '在职') !== f.employment) continue
     if (f.social && p.socialSecurity !== f.social) continue
     if (hasCertFilter) {
       if (p.certificates.length === 0) {

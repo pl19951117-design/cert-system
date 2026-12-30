@@ -1,0 +1,45 @@
+.education-header { gap: 10px; }
+.education-header > .flex-1 { min-width: min(100%, 205px); }
+.education-header .segmented { flex-wrap: wrap; }
+.education-summary .grid > div { min-width: 0; padding: 12px 16px; }
+.education-summary .grid .text-3xl { font-size: 25px; line-height: 1.1; }
+.education-summary [data-education-due] {
+  display: inline-flex; align-items: center; min-height: 25px;
+  color: var(--brand); font-size: 12px; font-weight: 600;
+  border-bottom: 1px solid transparent;
+}
+.education-summary [data-education-due]:hover { border-color: currentColor; }
+.education-summary [data-education-due]:active { color: var(--brand-strong); }
+.education-summary [data-education-due][disabled] { color: var(--ink-3); }
+.education-summary [data-education-rate] { color: var(--brand); }
+.education-summary .education-meter { display: block; height: 6px; margin: 12px 0 7px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.education-meter > span { display: block; height: 100%; background: var(--brand); }
+@media (min-width: 850px) and (max-width: 1150px) {
+  .education-page .filter-bar > .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .education-page .filter-bar .input-refined { padding-inline: 6px !important; }
+}
+@media (max-height: 740px) {
+  .education-page .education-summary, .education-page .filter-bar { margin-bottom: 10px; }
+  .education-page .filter-bar { padding: 9px 12px; }
+  .education-summary .grid > div { padding: 8px 14px; }
+  .education-summary .education-types { padding: 6px 14px; }
+  .education-summary .grid .text-3xl { font-size: 22px; }
+}
+
+/* 小屏把年度和数字放在同一行，留出首条人员记录的空间。 */
+@media (min-width: 850px) and (max-height: 650px) {
+  .education-page .education-header { margin-bottom: 9px; }
+  .education-header > .flex-1 { min-width: 100px; }
+  .education-header > .flex-1 p { display: none; }
+  .education-header .segmented button { padding-inline: 8px; }
+  .education-summary .grid > div {
+    display: grid; grid-template-columns: 1fr auto; align-items: baseline;
+    row-gap: 3px; column-gap: 4px; padding: 10px 12px;
+  }
+  .education-summary .grid > div > :first-child { margin-bottom: 0; letter-spacing: 0; }
+  .education-summary .grid > div > :last-child { grid-column: 1 / -1; margin-top: 0; justify-self: start; }
+  .education-summary .grid > div > .education-meter { width: 100%; align-self: center; }
+  .education-summary .grid .text-3xl { font-size: 20px; }
+  .education-page .filter-bar label { margin-bottom: 3px; }
+  .education-page .education-list-tools { min-height: 40px; padding-block: 7px; }
+}

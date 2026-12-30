@@ -44,6 +44,7 @@ export type EduRow = {
   attendedDate: string | null
   note: string | null
   updatedBy: string | null
+  updatedAt: string | null
 }
 
 /** 默认年度：下一整年 */
@@ -79,6 +80,7 @@ export function buildEducationRows(
         attendedDate: r?.attendedDate ?? null,
         note: r?.note ?? null,
         updatedBy: r?.updatedBy ?? null,
+        updatedAt: r?.updatedAt instanceof Date ? r.updatedAt.toISOString() : r?.updatedAt ?? null,
       })
     }
   }
@@ -163,6 +165,11 @@ export function computeEducationStats(rows: readonly EduRow[]): EduStats {
       return compareCertType(a.type, b.type)
     }),
   }
+}
+
+/** 已延期证件仍保留在登记清单中，不再计入该年度的应参加数或完成率。 */
+export function annualEducationStats(rows: readonly EduRow[]) {
+  return computeEducationStats(rows.filter(r => !r.outOfYear))
 }
 
 export type EduGroup = {

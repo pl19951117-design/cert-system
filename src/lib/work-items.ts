@@ -7,6 +7,9 @@ export type WorkSummary = {
   expired: number
   urgent: number
   warning: number
+  reminderDays: number
+  reminderCount: number
+  overdueReplies: number
   rectifications: number
   hearings: number
   openCases: number
@@ -28,11 +31,19 @@ export function isOpenCase(row: { result?: string | null }): boolean {
   return row.result === '未结案'
 }
 
-export function isUpcomingHearing(row: { hearingDate?: string | null; result?: string | null }, today: string): boolean {
-  const date = row.hearingDate
-  if (row.result === '已结案' || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
-  const days = differenceInCalendarDays(parseISO(date), parseISO(today))
-  return days >= 0 && days < HEARING_DAYS
+export function isUpcomingHearing(row: {
+  hearingDate?: string | null
+  result?: string | null
+  events?: readonly { kind: string; date: string }[]
+}, today: string): boolean {
+  if (row.result === '已结案') return false
+  const start = parseISO(today)
+  function upcoming(date: string | null | undefined) {
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
+    const days = differenceInCalendarDays(parseISO(date), start)
+    return days >= 0 && days < HEARING_DAYS
+  }
+  return upcoming(row.hearingDate) || !!row.events?.some(e => e.kind === 'hearing' && upcoming(e.date))
 }
 
 export function isOverdueTransfer(row: { status: string; plannedDate?: string | null }, today: string): boolean {

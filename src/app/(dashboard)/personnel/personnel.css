@@ -53,7 +53,7 @@
 .people-query { position: relative; }
 .people-query svg { position: absolute; top: 50%; transform: translateY(-50%); left: 10px; color: var(--ink-2); pointer-events: none; }
 .people-query .input-refined { padding-left: 31px; }
-.people-extra { margin-block: 10px 4px; }
+.people-extra { grid-template-columns: repeat(5,minmax(0,1fr)); margin-block: 10px 4px; }
 .people-filter-actions { gap: 2px; flex-wrap: nowrap; }
 .people-filter-actions button, .people-view-actions button, .people-status button {
   display: inline-flex;
@@ -193,3 +193,9 @@
   .people-group-status { width: 100%; margin: 0; }
   .people-org { max-width: 50%; }
 }
+
+.people-selection { background: var(--brand-tint); color: var(--brand-ink); font-size: 13px; }
+.people-select input { width: 16px; height: 16px; vertical-align: middle; accent-color: var(--brand); cursor: pointer; }
+.people-scroll .people-table tr > .people-select { padding-inline: 12px 4px; }
+.people-employment, .people-duplicate { font-size: 12px; margin-right: 5px; color: var(--ink-2); }
+.people-duplicate { color: #994919; }

@@ -27,14 +27,18 @@ export function importLedger(kind: BusinessKind) {
         ? await tx.safetyInspection.findMany({ where: { accountId, projectName: { in: rows.map(row => safetySchema.parse(row).projectName) } } })
         : await tx.legalCase.findMany({ where: { accountId, caseNo: { in: rows.map(row => legalSchema.parse(row).caseNo) } } })
       const seen = new Set(existing.map(signature))
+      // 旧模板没有整改期限。重复导入时，不能把已补期限的记录当成新检查。
+      const withoutDeadline = (row: Record<string, unknown>) => signature({ ...row, replyDeadline: null })
+      const baseKeys = kind === 'safety-inspections' ? new Set(existing.map(withoutDeadline)) : null
       const duplicates: number[] = []
       const pending = rows.filter((row, i) => {
         const key = signature(row)
-        if (seen.has(key)) {
+        if (seen.has(key) || (baseKeys && !('replyDeadline' in row && row.replyDeadline) && baseKeys.has(withoutDeadline(row)))) {
           duplicates.push(Number(parsed.data.rows[i]._row) || i + 2)
           return false
         }
         seen.add(key)
+        baseKeys?.add(withoutDeadline(row))
         return true
       })
       if (!pending.length) return duplicates

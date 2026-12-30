@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { ArrowUpRight, ChevronLeft, ChevronRight, ListFilter, Search, ShieldCheck } from 'lucide-react'
 import { remainingText, statusLabel } from '@/lib/cert-status'
 import { filterQueue, type QueueEntry, type QueueFilter } from '@/lib/expiry-queue'
+import { FOLLOW_STATUSES } from '@/lib/follow-ups'
 import './expiry-queue.css'
 
 const badges = { expired: 'badge-red', urgent: 'badge-orange', warning: 'badge-amber', ok: 'badge-green' }
@@ -14,16 +15,24 @@ type Props = {
   overview?: boolean
   initialFilter?: QueueFilter
   initialQuery?: string
-  exportRows?: (entries: QueueEntry[]) => void
+  reminderDays?: number
+  onFollow?: (row: QueueEntry) => void
+  exportRows?: (entries: QueueEntry[], grouped: boolean) => void
 }
 
-export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQuery = '', exportRows }: Props) {
+export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQuery = '', reminderDays = 30, onFollow, exportRows }: Props) {
   const [filter, setFilter] = useState(initialFilter)
   const [query, setQuery] = useState(initialQuery)
   const [org, setOrg] = useState('')
+  const [manager, setManager] = useState('')
+  const [progress, setProgress] = useState('')
   const [page, setPage] = useState(1)
   const orgs = useMemo(() => overview ? [] : [...new Set(rows.map(r => r.orgName).filter((org): org is string => !!org))], [overview, rows])
-  const { filtered, counts } = useMemo(() => filterQueue(rows, filter, query, org), [rows, filter, query, org])
+  const managers = useMemo(() => overview ? [] : [...new Set(rows.map(row => row.manager?.trim() || '未填写'))], [overview, rows])
+  const { filtered, counts, reminders } = useMemo(
+    () => filterQueue(rows, filter, query, org, manager, progress, reminderDays),
+    [rows, filter, query, org, manager, progress, reminderDays],
+  )
   const perPage = overview ? 6 : 30
   const pages = Math.max(1, Math.ceil(filtered.length / perPage))
   const current = Math.min(page, pages)
@@ -35,12 +44,14 @@ export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQu
   const filters: [QueueFilter, string][] = [
     ['alert', overview ? '全部关注' : '全部预警'], ['expired', '已过期'], ['urgent', '30 天内'], ['warning', '31–90 天'],
   ]
-  if (!overview) filters.push(['ok', '正常'], ['all', '全部证件'])
-  const isFiltered = Boolean(query || org || filter !== 'alert')
+  if (!overview) filters.push(['ok', '正常'], ['all', '全部证件'], ['reminder', `提醒期 · ${reminderDays} 天`])
+  const isFiltered = Boolean(query || org || manager || progress || filter !== 'alert')
   function reset() {
     setPage(1)
     setQuery('')
     setOrg('')
+    setManager('')
+    setProgress('')
     setFilter('alert')
   }
 
@@ -53,9 +64,10 @@ export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQu
             {isFiltered ? '查看筛选结果' : '全部预警'} <ArrowUpRight size={16} aria-hidden />
           </Link>
         ) : (
-          <button className="btn-primary" disabled={!filtered.length} onClick={() => exportRows?.(filtered)}>
-            导出数据
-          </button>
+          <div className="queue-exports">
+            <button className="btn-secondary" disabled={!filtered.length} onClick={() => exportRows?.(filtered, true)}>按负责人分表</button>
+            <button className="btn-primary" disabled={!filtered.length} onClick={() => exportRows?.(filtered, false)}>导出数据</button>
+          </div>
         )}
       </header>
       <div className="queue-tools">
@@ -63,7 +75,7 @@ export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQu
           {filters.map(([key, label]) =>
             <button key={key} aria-pressed={key === filter} data-status={key}
               onClick={() => { setPage(1); setFilter(key) }}>
-              {label}<b>{counts[key]}</b>
+              {label}<b>{key === 'reminder' ? reminders : counts[key]}</b>
             </button>
           )}
         </div>
@@ -80,6 +92,18 @@ export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQu
               {orgs.map(value => <option key={value} value={value}>{value}</option>)}
             </select>
           )}
+          {!overview && <>
+            <select className="input-refined" aria-label="负责人" value={manager}
+              onChange={e => { setPage(1); setManager(e.target.value) }}>
+              <option value="">全部负责人</option>
+              {managers.map(value => <option key={value}>{value}</option>)}
+            </select>
+            <select className="input-refined" aria-label="跟进状态" value={progress}
+              onChange={e => { setPage(1); setProgress(e.target.value) }}>
+              <option value="">全部跟进状态</option>
+              {['未跟进', ...FOLLOW_STATUSES].map(value => <option key={value}>{value}</option>)}
+            </select>
+          </>}
           {!overview && <button disabled={!isFiltered} className="btn-secondary" onClick={reset}>重置</button>}
         </div>
       </div>
@@ -90,6 +114,7 @@ export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQu
               <th scope="col">姓名 / 归属建制</th>
               <th scope="col">证件类别 / 编号</th>
               {!overview && <th scope="col">负责人</th>}
+              {onFollow && <th scope="col" className="queue-follow-cell">跟进 / 经办人</th>}
               <th scope="col" aria-sort="ascending">到期日期</th>
               <th scope="col">状态</th>
               <th scope="col">剩余天数</th>
@@ -106,6 +131,12 @@ export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQu
                   <small title={row.certNo || undefined}>{row.certNo || '—'}</small>
                 </td>
                 {!overview && <td>{row.manager || '—'}</td>}
+                {onFollow && <td className="queue-follow-cell">
+                  <button type="button" className="queue-follow" data-progress={row.followUp?.status}
+                    aria-label={`${row.name} · ${row.certNo || row.certType || '证件'} · ${row.followUp?.status ?? '未跟进'}`}
+                    onClick={() => onFollow(row)}>{row.followUp?.status ?? '未跟进'}</button>
+                  {row.followUp && <small title={row.followUp.handler}>{row.followUp.handler}</small>}
+                </td>}
                 <td><time dateTime={row.expiryDate ?? undefined}>{row.expiryDate}</time></td>
                 <td><span className={`badge ${badges[row.status]}`}>{statusLabel[row.status]}</span></td>
                 <td className={`queue-days days-${row.status}`}>{remainingText(row.days)}</td>

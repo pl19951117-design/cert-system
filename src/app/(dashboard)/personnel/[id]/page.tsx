@@ -1,37 +1,25 @@
 'use client'
 
-import Image from 'next/image'
+import { AttachmentPreview } from '@/components/attachment-preview'
+import { Modal } from '@/components/Modal'
+import { EmploymentField, useDuplicateCheck } from '../_components/IdentityFields'
+import { DossierActivity, type Activity, type ActivityView } from '../_components/DossierActivity'
+import type { Cert, Person as BasicPerson } from '@/lib/personnel/types'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useParams, useRouter } from 'next/navigation'
+import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { certExpiry, remainingText } from '@/lib/cert-status'
-import { accountFetch, apiFetch, getJSON } from '@/lib/api'
+import { apiFetch, getJSON } from '@/lib/api'
 import { toast } from '@/components/toast'
 
-type Cert = {
-  id: number; certType: string | null; certNo: string | null
-  issueDate: string | null; expiryDate: string | null; issuer: string | null
-}
 type Attachment = {
   id: number; certId: number | null; fileName: string | null; uploadTime: string
 }
-type CertHistoryItem = {
-  id: number; certId: number; action: string
-  certType: string | null; certNo: string | null; issueDate: string | null
-  expiryDate: string | null; issuer: string | null; prevExpiry: string | null
-  changedBy: string | null; changedAt: string; note: string | null
-}
-type Person = {
-  id: number; name: string; orgName: string | null; manager: string | null
-  idCard: string | null; birthYear: number | null; education: string | null
-  engineer: string | null; socialSecurity: string | null; sortOrder: number | null
-  certificates: Cert[]
-}
-
+type Person = BasicPerson & Pick<Activity, 'exams' | 'educations'>
 const statusLabel: Record<string, string> = {
   expired: '已过期', urgent: '紧急', warning: '预警', ok: '正常', none: '未填日期',
 }
 
-const PERSON_FIELDS: { key: Exclude<keyof Person, 'certificates'>; label: string; required?: boolean }[] = [
+const PERSON_FIELDS: { key: Exclude<keyof BasicPerson, 'certificates'>; label: string; required?: boolean }[] = [
   { key: 'name', label: '姓名', required: true },
   { key: 'orgName', label: '归属建制' },
   { key: 'manager', label: '负责人' },
@@ -39,7 +27,7 @@ const PERSON_FIELDS: { key: Exclude<keyof Person, 'certificates'>; label: string
   { key: 'birthYear', label: '出生年份' },
   { key: 'education', label: '学历' },
   { key: 'engineer', label: '工程师' },
-  { key: 'socialSecurity', label: '社保号' },
+  { key: 'socialSecurity', label: '社保情况' },
   { key: 'sortOrder', label: '排序' },
 ]
 
@@ -59,6 +47,9 @@ export default function PersonDetailPage() {
 
 function PersonDetail({ personId }: { personId: string }) {
   const router = useRouter()
+  const duplicates = useDuplicateCheck()
+  const query = useSearchParams()
+  const [view, setView] = useState<ActivityView>(() => query.get('tab') === 'history' ? '变更时间线' : '证件')
 
   const [canWrite, setCanWrite] = useState(false)
   useEffect(() => {
@@ -84,21 +75,19 @@ function PersonDetail({ personId }: { personId: string }) {
 
   // 附件
   const [attachments, setAttachments] = useState<Attachment[]>([])
-  const [uploadingCertId, setUploadingCertId] = useState<number | null>(null)
+  const [uploadingCertId, setUploadingCertId] = useState<number | null | undefined>(undefined)
   const [confirmDelAtt, setConfirmDelAtt] = useState<number | null>(null)
   const uploadCertId = useRef<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // 附件预览（应用内，避免在桌面端被转到无登录态的外部浏览器）
-  const [preview, setPreview] = useState<{ fileName: string; url: string; kind: 'image' | 'pdf' | 'text' | 'other' } | null>(null)
-  const [previewLoadingId, setPreviewLoadingId] = useState<number | null>(null)
+  const [preview, setPreview] = useState<Attachment | null>(null)
 
-  // 证件历史（续期/变更记录）
-  const [history, setHistory] = useState<CertHistoryItem[]>([])
+  const [history, setHistory] = useState<Activity['history']>([])
   const [historyCertId, setHistoryCertId] = useState<number | null>(null)
 
   const loadHistory = useCallback(() =>
-    getJSON<CertHistoryItem[]>(`/api/personnel/${personId}/history`)
+    getJSON<Activity['history']>(`/api/personnel/${personId}/history`)
       .then(setHistory)
       .catch(() => setHistory([])), [personId])
 
@@ -115,7 +104,7 @@ function PersonDetail({ personId }: { personId: string }) {
 
   useEffect(() => { load(); loadAttachments(); loadHistory() }, [load, loadAttachments, loadHistory])
 
-  function triggerUpload(certId: number) {
+  function triggerUpload(certId: number | null) {
     uploadCertId.current = certId
     fileInputRef.current?.click()
   }
@@ -134,7 +123,7 @@ function PersonDetail({ personId }: { personId: string }) {
       toast('附件已上传', 'success')
       loadAttachments()
     } catch { /* toast 已弹 */ }
-    setUploadingCertId(null)
+    setUploadingCertId(undefined)
   }
 
   async function deleteAttachment(attId: number) {
@@ -146,36 +135,11 @@ function PersonDetail({ personId }: { personId: string }) {
     } catch { /* toast 已弹 */ }
   }
 
-  const IMG_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']
-
-  async function openPreview(att: Attachment) {
-    setPreviewLoadingId(att.id)
-    try {
-      const res = await accountFetch(`/api/personnel/${personId}/attachments/${att.id}?inline=1`)
-      if (!res.ok) { alert('预览失败'); return }
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      const ext = (att.fileName || '').split('.').pop()?.toLowerCase() || ''
-      const kind = IMG_EXT.includes(ext) ? 'image' : ext === 'pdf' ? 'pdf' : ext === 'txt' ? 'text' : 'other'
-      setPreview({ fileName: att.fileName || `附件 ${att.id}`, url, kind })
-    } catch {
-      alert('预览失败')
-    } finally {
-      setPreviewLoadingId(null)
-    }
-  }
-
-  function closePreview() {
-    setPreview(prev => {
-      if (prev) URL.revokeObjectURL(prev.url)
-      return null
-    })
-  }
-
   function startEditPerson() {
     if (!person) return
     setPersonForm({
       name: person.name,
+      employmentStatus: person.employmentStatus || '在职',
       orgName: person.orgName || '',
       manager: person.manager || '',
       idCard: person.idCard || '',
@@ -192,6 +156,7 @@ function PersonDetail({ personId }: { personId: string }) {
     e.preventDefault()
     setPersonSaving(true)
     try {
+      if (!await duplicates.check({ personId: Number(personId), idCard: personForm.idCard })) return
       await apiFetch(`/api/personnel/${personId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -201,13 +166,14 @@ function PersonDetail({ personId }: { personId: string }) {
       setEditingPerson(false)
       load()
     } catch { /* toast 已弹 */ }
-    setPersonSaving(false)
+    finally { setPersonSaving(false) }
   }
 
   async function addCert(e: React.FormEvent) {
     e.preventDefault()
     setCertSaving(true)
     try {
+      if (!await duplicates.check({ personId: Number(personId), certificates: [{ certNo: certForm.certNo }] })) return
       await apiFetch(`/api/personnel/${personId}/certs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -218,7 +184,7 @@ function PersonDetail({ personId }: { personId: string }) {
       setCertForm({})
       load(); loadHistory()
     } catch { /* toast 已弹 */ }
-    setCertSaving(false)
+    finally { setCertSaving(false) }
   }
 
   async function saveEditCert(e: React.FormEvent) {
@@ -226,6 +192,9 @@ function PersonDetail({ personId }: { personId: string }) {
     if (!editingCert) return
     setCertSaving(true)
     try {
+      if (!await duplicates.check({
+        personId: Number(personId), certificates: [{ id: editingCert.id, certNo: editCertForm.certNo }],
+      })) return
       await apiFetch(`/api/personnel/${personId}/certs/${editingCert.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -235,7 +204,7 @@ function PersonDetail({ personId }: { personId: string }) {
       setEditingCert(null)
       load(); loadHistory()
     } catch { /* toast 已弹 */ }
-    setCertSaving(false)
+    finally { setCertSaving(false) }
   }
 
   async function deleteCert(certId: number) {
@@ -247,15 +216,58 @@ function PersonDetail({ personId }: { personId: string }) {
     } catch { /* toast 已弹 */ }
   }
 
-  if (loading) return <div className="text-sm text-slate-400 py-12 text-center">加载中…</div>
+  if (loading) return <div className="text-sm text-slate-500 py-12 text-center">加载中…</div>
   if (!person) return <div className="text-sm text-red-400 py-12 text-center">人员不存在</div>
 
+  function renderAttachments(certId: number | null) {
+    const files = attachments.filter(a => a.certId === certId)
+    return (
+      <div className={certId === null ? 'p-5' : 'mt-3 pt-3 border-t border-slate-100'}>
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs font-semibold text-slate-600">
+            {certId === null ? '个人附件' : '证件附件'}（{files.length}）
+          </span>
+          {canWrite && <button onClick={() => triggerUpload(certId)} disabled={uploadingCertId !== undefined}
+            className="text-sm text-navy-700 hover:underline font-medium disabled:opacity-50">
+            {uploadingCertId === certId ? '上传中…' : '+ 上传附件'}
+          </button>}
+        </div>
+        {!files.length && <p className="text-xs text-slate-500">暂无附件</p>}
+        {files.map(a => (
+          <div key={a.id} className="flex items-center gap-3 text-xs bg-slate-50 rounded px-2 py-2 my-1">
+            <button className="flex-1 min-w-0 text-left truncate text-navy-700 hover:underline"
+              title={a.fileName || ''} onClick={() => setPreview(a)}>
+              {a.fileName || `附件 ${a.id}`}
+            </button>
+            <button onClick={() => setPreview(a)} className="shrink-0 text-navy-700 hover:underline">预览</button>
+            <a href={`/api/personnel/${personId}/attachments/${a.id}`} download={a.fileName || undefined}
+              className="shrink-0 text-navy-700 hover:underline">下载</a>
+            {canWrite && (confirmDelAtt === a.id ? (
+              <>
+                <button onClick={() => deleteAttachment(a.id)} className="text-red-700 font-semibold shrink-0">确认</button>
+                <button onClick={() => setConfirmDelAtt(null)} className="text-slate-600 shrink-0">取消</button>
+              </>
+            ) : <button onClick={() => setConfirmDelAtt(a.id)} className="text-red-700 hover:underline shrink-0">删除</button>)}
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  const tabs: Record<ActivityView, number> = {
+    证件: person.certificates.length,
+    个人附件: attachments.filter(a => a.certId === null).length,
+    考试: person.exams.length,
+    继续教育: person.educations.length,
+    变更时间线: history.length,
+  }
+
   return (
-    <div>
+    <div data-person-dossier={person.id}>
       {canWrite && <input ref={fileInputRef} type="file" onChange={handleFileChange} className="hidden" />}
       {/* 返回 + 页头 */}
       <div className="flex items-center gap-3 mb-6">
-        <button aria-label="返回人员证件管理" onClick={() => router.push('/personnel')} className="text-slate-400 hover:text-slate-600 transition-colors">
+        <button aria-label="返回人员证件管理" onClick={() => router.push('/personnel')} className="text-slate-500 hover:text-slate-600 transition-colors">
           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
           </svg>
@@ -264,16 +276,16 @@ function PersonDetail({ personId }: { personId: string }) {
           <div className="page-header-bar" />
           <div className="min-w-0 break-all">
             <h1 className="!whitespace-normal">{person.name}</h1>
-            <p className="text-xs text-slate-400 mt-0.5">{person.orgName || '未分配建制'} · {person.certificates.length} 张证件</p>
+            <p className="text-xs text-slate-500 mt-0.5">{person.employmentStatus ?? '在职'} · {person.orgName || '未分配建制'} · {person.certificates.length} 本证件</p>
           </div>
         </div>
         <button onClick={() => router.push(`/personnel/${personId}/print`)}
           className="btn-secondary self-center !py-2 !px-4 !text-sm">打印档案</button>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-5 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(230px,32%)_minmax(0,1fr)] gap-4">
         {/* 左：人员信息 */}
-        <div className="xl:col-span-2 min-w-0">
+        <div className="min-w-0">
           <div className="card-elevated overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
               <span className="text-sm font-semibold text-slate-800">人员信息</span>
@@ -285,14 +297,16 @@ function PersonDetail({ personId }: { personId: string }) {
               <form onSubmit={savePerson} className="p-5 space-y-3">
                 {PERSON_FIELDS.map(f => (
                   <div key={f.key}>
-                    <label className="block text-xs font-semibold text-slate-500 mb-1">{f.label}</label>
-                    <input
+                    <label htmlFor={`profile-${f.key}`} className="block text-xs font-semibold text-slate-500 mb-1">{f.label}</label>
+                    <input id={`profile-${f.key}`} required={f.required}
                       value={personForm[f.key] || ''}
                       onChange={e => setPersonForm(prev => ({ ...prev, [f.key]: e.target.value }))}
                       className="input-refined !py-1.5"
                     />
                   </div>
                 ))}
+                <EmploymentField value={personForm.employmentStatus}
+                  onChange={employmentStatus => setPersonForm(prev => ({ ...prev, employmentStatus }))} />
                 <div className="flex gap-2 pt-1">
                   <button type="button" onClick={() => setEditingPerson(false)} className="btn-secondary flex-1 !py-1.5">取消</button>
                   <button type="submit" disabled={personSaving} className="btn-primary flex-1 !py-1.5">
@@ -304,7 +318,7 @@ function PersonDetail({ personId }: { personId: string }) {
               <div className="p-5 space-y-3">
                 {PERSON_FIELDS.map(f => (
                   <div key={f.key} className="grid grid-cols-[88px_minmax(0,1fr)] items-start gap-3">
-                    <span className="text-xs text-slate-400 flex-shrink-0 w-16">{f.label}</span>
+                    <span className="text-xs text-slate-500 flex-shrink-0 w-16">{f.label}</span>
                     <span className="text-xs text-slate-700 text-left break-all">
                       {person[f.key] ?? '—'}
                     </span>
@@ -315,247 +329,117 @@ function PersonDetail({ personId }: { personId: string }) {
           </div>
         </div>
 
-        {/* 右：证件列表 */}
-        <div className="xl:col-span-3 min-w-0">
+        <section className="min-w-0" aria-label="个人档案">
           <div className="card-elevated overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
-              <span className="text-sm font-semibold text-slate-800">证件列表</span>
-              {canWrite && <button
-                onClick={() => { setShowAddCert(true); setCertForm({}) }}
-                className="text-xs text-navy-600 hover:text-navy-800 font-medium"
-              >
-                + 添加证件
-              </button>}
+            <div className="flex gap-1 flex-wrap p-2 border-b border-slate-200" role="group" aria-label="档案内容">
+              {(Object.keys(tabs) as ActivityView[]).map(tab => <button key={tab} type="button" data-dossier-tab={tab}
+                aria-pressed={view === tab} onClick={() => setView(tab)}
+                className="px-2 h-9 text-[13px] rounded text-slate-600 hover:bg-slate-100 aria-pressed:font-semibold aria-pressed:bg-[var(--brand-tint)] aria-pressed:text-[var(--brand-ink)]">
+                {tab} <span className="tabular-nums">{tabs[tab]}</span>
+              </button>)}
             </div>
-
-            {person.certificates.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-400">{canWrite ? '暂无证件，点击右上角添加' : '暂无证件'}</div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {person.certificates.map(c => {
-                  const { status: st, days } = certExpiry(c.expiryDate)
-                  return (
-                    <div key={c.id} className="px-5 py-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex-1 basis-72 min-w-0 break-all">
-                          <div className="flex items-center gap-2 mb-1.5">
-                            <span className="font-medium text-sm text-slate-800">{c.certType || '未知类别'}</span>
-                            <span className={`badge ${st === 'expired' ? 'badge-red' : st === 'urgent' ? 'badge-orange' : st === 'warning' ? 'badge-amber' : st === 'ok' ? 'badge-green' : 'badge-slate'}`} style={{ fontSize: '10px' }}>
-                              {statusLabel[st]}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">
-                            <span className="text-xs text-slate-400">编号：<span className="text-slate-600 tabular-nums">{c.certNo || '—'}</span></span>
-                            <span className="text-xs text-slate-400">发证：<span className="text-slate-600">{c.issueDate || '—'}</span></span>
-                            <span className="text-xs text-slate-400">到期：<span className={`font-medium ${st === 'expired' ? 'text-red-500' : st === 'urgent' ? 'text-orange-500' : 'text-slate-600'}`}>{c.expiryDate || '—'}</span></span>
-                            <span className="text-xs text-slate-600">{remainingText(days)}</span>
-                            {c.issuer && <span className="text-xs text-slate-400 col-span-2">机构：<span className="text-slate-600">{c.issuer}</span></span>}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          <button onClick={() => setHistoryCertId(c.id)} className="text-xs text-slate-400 hover:text-blue-500">历史</button>
-                          {canWrite && <button
-                            onClick={() => { setEditingCert(c); setEditCertForm({ certType: c.certType || '', certNo: c.certNo || '', issueDate: c.issueDate || '', expiryDate: c.expiryDate || '', issuer: c.issuer || '' }) }}
-                            className="text-xs text-slate-400 hover:text-navy-700"
-                          >编辑</button>}
-                          {canWrite && (confirmDelCert === c.id ? (
-                            <>
-                              <button onClick={() => deleteCert(c.id)} className="text-xs text-red-500 font-semibold">确认</button>
-                              <button onClick={() => setConfirmDelCert(null)} className="text-xs text-slate-400">取消</button>
-                            </>
-                          ) : (
-                            <button onClick={() => setConfirmDelCert(c.id)} className="text-xs text-slate-400 hover:text-red-500">删除</button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* 附件 */}
-                      {(() => {
-                        const certAtts = attachments.filter(a => a.certId === c.id)
-                        return (
-                          <div className="mt-3 pt-3 border-t border-slate-100">
-                            <div className="flex items-center justify-between mb-1.5">
-                              <span className="text-xs font-semibold text-slate-400">附件（{certAtts.length}）</span>
-                              {canWrite && <button
-                                onClick={() => triggerUpload(c.id)}
-                                disabled={uploadingCertId === c.id}
-                                className="text-xs text-navy-600 hover:text-navy-800 font-medium disabled:opacity-50"
-                              >
-                                {uploadingCertId === c.id ? '上传中…' : '+ 上传附件'}
-                              </button>}
-                            </div>
-                            {certAtts.length === 0 ? (
-                              <div className="text-xs text-slate-300">暂无附件</div>
-                            ) : (
-                              <div className="space-y-1">
-                                {certAtts.map(a => (
-                                  <div key={a.id} className="flex items-center gap-2 text-xs bg-slate-50 rounded-lg px-2.5 py-1.5">
-                                    <svg className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13" /></svg>
-                                    <a href={`/api/personnel/${personId}/attachments/${a.id}`}
-                                       className="flex-1 truncate text-slate-600 hover:text-navy-700 hover:underline" title={a.fileName || ''}>
-                                      {a.fileName || `附件 ${a.id}`}
-                                    </a>
-                                    <button onClick={() => openPreview(a)} disabled={previewLoadingId === a.id}
-                                       className="text-slate-400 hover:text-navy-700 flex-shrink-0 disabled:opacity-50">
-                                      {previewLoadingId === a.id ? '加载…' : '预览'}
-                                    </button>
-                                    {canWrite && (confirmDelAtt === a.id ? (
-                                      <>
-                                        <button onClick={() => deleteAttachment(a.id)} className="text-red-500 font-semibold flex-shrink-0">确认</button>
-                                        <button onClick={() => setConfirmDelAtt(null)} className="text-slate-400 flex-shrink-0">取消</button>
-                                      </>
-                                    ) : (
-                                      <button onClick={() => setConfirmDelAtt(a.id)} className="text-slate-400 hover:text-red-500 flex-shrink-0">删除</button>
-                                    ))}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })()}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 添加证件弹窗 */}
-      {canWrite && showAddCert && (
-        <div className="modal-overlay">
-          <div className="modal-card max-w-md p-6">
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="text-base font-bold text-slate-900">添加证件</h2>
-              <button onClick={() => setShowAddCert(false)} className="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
-            </div>
-            <form onSubmit={addCert} className="space-y-3">
-              {CERT_FIELDS.map(f => (
-                <div key={f.key}>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    {f.label}{f.required && <span className="text-red-400 ml-0.5">*</span>}
-                  </label>
-                  <input
-                    type={f.type || 'text'}
-                    value={certForm[f.key] || ''}
-                    onChange={e => setCertForm(prev => ({ ...prev, [f.key]: e.target.value }))}
-                    className="input-refined"
-                  />
+            {view === '个人附件' ? renderAttachments(null)
+              : view !== '证件' ? <DossierActivity view={view} exams={person.exams} educations={person.educations} history={history} />
+              : <>
+                <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
+                  <span className="text-sm font-semibold text-slate-800">证件列表</span>
+                  {canWrite && <button
+                    onClick={() => { setShowAddCert(true); setCertForm({}) }}
+                    className="text-xs text-navy-600 hover:text-navy-800 font-medium"
+                  >
+                    + 添加证件
+                  </button>}
                 </div>
-              ))}
-              <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setShowAddCert(false)} className="btn-secondary flex-1">取消</button>
-                <button type="submit" disabled={certSaving} className="btn-primary flex-1">
-                  {certSaving ? '添加中…' : '确认添加'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
-      {/* 编辑证件弹窗 */}
-      {canWrite && editingCert && (
-        <div className="modal-overlay">
-          <div className="modal-card max-w-md p-6">
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="text-base font-bold text-slate-900">编辑证件</h2>
-              <button onClick={() => setEditingCert(null)} className="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
-            </div>
-            <form onSubmit={saveEditCert} className="space-y-3">
-              {CERT_FIELDS.map(f => (
-                <div key={f.key}>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">{f.label}</label>
-                  <input
-                    type={f.type || 'text'}
-                    value={editCertForm[f.key] || ''}
-                    onChange={e => setEditCertForm(prev => ({ ...prev, [f.key]: e.target.value }))}
-                    className="input-refined"
-                  />
-                </div>
-              ))}
-              <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setEditingCert(null)} className="btn-secondary flex-1">取消</button>
-                <button type="submit" disabled={certSaving} className="btn-primary flex-1">
-                  {certSaving ? '保存中…' : '保存修改'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* 附件预览弹窗 */}
-      {preview && (
-        <div className="modal-overlay" onClick={closePreview}>
-          <div className="modal-card w-full max-w-4xl flex flex-col" style={{ height: '85vh' }} onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 flex-shrink-0">
-              <span className="text-sm font-semibold text-slate-700 truncate" title={preview.fileName}>{preview.fileName}</span>
-              <div className="flex items-center gap-4 flex-shrink-0">
-                <a href={preview.url} download={preview.fileName} className="text-xs text-navy-600 hover:text-navy-800 font-medium">下载</a>
-                <button onClick={closePreview} className="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
-              </div>
-            </div>
-            <div className="flex-1 min-h-0 bg-slate-100 flex items-center justify-center overflow-auto p-3">
-              {preview.kind === 'image' ? (
-                <div className="relative w-full h-full"><Image unoptimized fill src={preview.url} alt={preview.fileName} className="object-contain" /></div>
-              ) : preview.kind === 'pdf' || preview.kind === 'text' ? (
-                <iframe src={preview.url} title={preview.fileName} className="w-full h-full bg-white rounded-lg border-0" />
-              ) : (
-                <div className="text-center">
-                  <p className="text-sm text-slate-500">该格式暂不支持在线预览</p>
-                  <a href={preview.url} download={preview.fileName} className="btn-primary inline-block mt-3 !text-xs">下载查看</a>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 证件历史弹窗 */}
-      {historyCertId !== null && (() => {
-        const items = history.filter(h => h.certId === historyCertId)
-        return (
-          <div className="modal-overlay" onClick={() => setHistoryCertId(null)}>
-            <div className="modal-card max-w-lg w-full" onClick={e => e.stopPropagation()}>
-              <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
-                <span className="text-sm font-bold text-slate-800">证件变更历史</span>
-                <button onClick={() => setHistoryCertId(null)} className="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
-              </div>
-              <div className="p-5 max-h-[70vh] overflow-y-auto">
-                {items.length === 0 ? (
-                  <div className="text-center text-sm text-slate-400 py-6">暂无历史记录</div>
+                {person.certificates.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">{canWrite ? '暂无证件，点击右上角添加' : '暂无证件'}</div>
                 ) : (
-                  <div className="space-y-3">
-                    {items.map(h => {
-                      const badge = h.action === '续期' ? 'badge-amber' : h.action === '删除' ? 'badge-red' : h.action === '创建' ? 'badge-green' : 'badge-blue'
+                  <div className="divide-y divide-slate-100">
+                    {person.certificates.map(c => {
+                      const { status: st, days } = certExpiry(c.expiryDate)
                       return (
-                        <div key={h.id} className="flex gap-3">
-                          <div className="flex flex-col items-center">
-                            <span className={`badge ${badge} whitespace-nowrap`}>{h.action}</span>
-                            <div className="flex-1 w-px bg-slate-200 mt-1" />
-                          </div>
-                          <div className="flex-1 pb-1">
-                            <div className="text-xs text-slate-400">{new Date(h.changedAt).toLocaleString('zh-CN')} · {h.changedBy || '系统'}</div>
-                            <div className="text-xs text-slate-600 mt-1">
-                              {h.action === '续期' && h.prevExpiry
-                                ? <>到期日 <span className="font-medium">{h.prevExpiry}</span> → <span className="font-medium text-amber-600">{h.expiryDate || '—'}</span></>
-                                : <>到期日：<span className="font-medium">{h.expiryDate || '—'}</span>{h.certNo ? ` · 编号 ${h.certNo}` : ''}</>}
+                        <div key={c.id} className="px-5 py-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="flex-1 basis-72 min-w-0 break-all">
+                              <div className="flex items-center gap-2 mb-1.5">
+                                <span className="font-medium text-sm text-slate-800">{c.certType || '未知类别'}</span>
+                                <span className={`badge ${st === 'expired' ? 'badge-red' : st === 'urgent' ? 'badge-orange' : st === 'warning' ? 'badge-amber' : st === 'ok' ? 'badge-green' : 'badge-slate'}`} style={{ fontSize: '12px' }}>
+                                  {statusLabel[st]}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">
+                                <span className="text-xs text-slate-500">编号：<span className="text-slate-600 tabular-nums">{c.certNo || '—'}</span></span>
+                                <span className="text-xs text-slate-500">发证：<span className="text-slate-600">{c.issueDate || '—'}</span></span>
+                                <span className="text-xs text-slate-500">到期：<span className={`font-medium ${st === 'expired' ? 'text-red-500' : st === 'urgent' ? 'text-orange-500' : 'text-slate-600'}`}>{c.expiryDate || '—'}</span></span>
+                                <span className="text-xs text-slate-600">{remainingText(days)}</span>
+                                {c.issuer && <span className="text-xs text-slate-500 col-span-2">机构：<span className="text-slate-600">{c.issuer}</span></span>}
+                              </div>
                             </div>
-                            {h.note && <div className="text-[11px] text-slate-400 mt-0.5">{h.note}</div>}
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                              <button onClick={() => setHistoryCertId(c.id)} className="text-xs text-slate-500 hover:text-blue-500">历史</button>
+                              {canWrite && <button
+                                onClick={() => { setEditingCert(c); setEditCertForm({ certType: c.certType || '', certNo: c.certNo || '', issueDate: c.issueDate || '', expiryDate: c.expiryDate || '', issuer: c.issuer || '' }) }}
+                                className="text-xs text-slate-500 hover:text-navy-700"
+                              >编辑</button>}
+                              {canWrite && (confirmDelCert === c.id ? (
+                                <>
+                                  <button onClick={() => deleteCert(c.id)} className="text-xs text-red-500 font-semibold">确认</button>
+                                  <button onClick={() => setConfirmDelCert(null)} className="text-xs text-slate-500">取消</button>
+                                </>
+                              ) : (
+                                <button onClick={() => setConfirmDelCert(c.id)} className="text-xs text-slate-500 hover:text-red-500">删除</button>
+                              ))}
+                            </div>
                           </div>
+
+                          {renderAttachments(c.id)}
                         </div>
                       )
                     })}
                   </div>
                 )}
-              </div>
-            </div>
+            </>}
           </div>
-        )
-      })()}
+        </section>
+      </div>
+
+      {canWrite && (showAddCert || editingCert) && (
+        <Modal size="sm" title={editingCert ? '编辑证件' : '添加证件'} onClose={() => {
+          if (!certSaving) {
+            setShowAddCert(false)
+            setEditingCert(null)
+          }
+        }}>
+          <form onSubmit={editingCert ? saveEditCert : addCert} className="space-y-3 p-5">
+            {CERT_FIELDS.map(f => (
+              <div key={f.key}>
+                <label htmlFor={`cert-${f.key}`} className="block text-xs font-semibold text-slate-600 mb-1">
+                  {f.label}{f.required && <span className="text-red-600 ml-0.5">*</span>}
+                </label>
+                <input id={`cert-${f.key}`} required={f.required} type={f.type || 'text'}
+                  value={(editingCert ? editCertForm : certForm)[f.key] || ''}
+                  onChange={e => (editingCert ? setEditCertForm : setCertForm)(prev => ({ ...prev, [f.key]: e.target.value }))}
+                  className="input-refined" />
+              </div>
+            ))}
+            <div className="flex gap-3 pt-2">
+              <button type="button" disabled={certSaving} onClick={() => { setShowAddCert(false); setEditingCert(null) }}
+                className="btn-secondary flex-1">取消</button>
+              <button type="submit" disabled={certSaving} className="btn-primary flex-1">
+                {certSaving ? '保存中…' : editingCert ? '保存修改' : '确认添加'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {preview && <AttachmentPreview key={preview.id} source={`/api/personnel/${personId}/attachments/${preview.id}?inline=1`}
+        fileName={preview.fileName || `附件 ${preview.id}`} onClose={() => setPreview(null)} />}
+      {historyCertId !== null && (
+        <Modal size="md" title="证件变更历史" onClose={() => setHistoryCertId(null)}>
+          <DossierActivity view="变更时间线" exams={[]} educations={[]} history={history.filter(h => h.certId === historyCertId)} />
+        </Modal>
+      )}
+      {duplicates.dialog}
     </div>
   )
 }

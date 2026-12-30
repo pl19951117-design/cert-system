@@ -1,6 +1,7 @@
 'use client'
 
 import { useId, useState } from 'react'
+import { EmploymentField, useDuplicateCheck } from './IdentityFields'
 import { Modal } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { personnelApi } from '@/lib/personnel/api'
@@ -17,6 +18,7 @@ export type AddPersonModalProps = {
 
 export function AddPersonModal({ onClose, onSaved, initial, options }: AddPersonModalProps) {
   const [form, setForm]   = useState<Record<string, string>>(() => initial ?? {})
+  const duplicates = useDuplicateCheck()
   const [saving, setSaving] = useState(false)
   const [err, setErr]     = useState('')
   const baseId = useId()
@@ -25,25 +27,32 @@ export function AddPersonModal({ onClose, onSaved, initial, options }: AddPerson
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.name?.trim()) { setErr('姓名不能为空'); return }
-    setSaving(true); setErr('')
-    const res = await personnelApi.create(form)
-    if (!res.ok) { setSaving(false); setErr('添加失败，请重试'); return }
-    const person = await res.json() as { id: number }
-    if (form.certType?.trim()) {
-      try {
-        await personnelApi.createCert(person.id, {
-          certType: form.certType, certNo: form.certNo,
-          issueDate: form.issueDate, expiryDate: form.expiryDate, issuer: form.issuer,
-        })
-      } catch { /* toast 已弹 */ }
+    const { certType, certNo, issueDate, expiryDate, issuer, ...profile } = form
+    if (!certType?.trim() && [certNo, issueDate, expiryDate, issuer].some(value => value?.trim())) {
+      setErr('请填写首张证件的证件类别')
+      return
     }
-    setSaving(false)
-    onSaved()
-    onClose()
+    setSaving(true)
+    setErr('')
+    try {
+      if (!await duplicates.check({ idCard: form.idCard, certificates: [{ certNo }] })) return
+      const firstCert = certType?.trim() ? { certType, certNo, issueDate, expiryDate, issuer } : undefined
+      const res = await personnelApi.create(profile, firstCert)
+      if (!res.ok) {
+        const body = await res.json().catch(() => null)
+        setErr(body?.error || '添加失败，请重试')
+        return
+      }
+      onSaved()
+      onClose()
+    } catch {
+      setErr('添加失败，请检查连接后重试')
+    } finally { setSaving(false) }
   }
 
   return (
     <Modal onClose={onClose} title="添加人员" size="lg">
+      {duplicates.dialog}
       <form onSubmit={submit} className="p-6" noValidate>
         <div className="section-label !mb-3">
           <div className="section-label-bar" />
@@ -87,6 +96,7 @@ export function AddPersonModal({ onClose, onSaved, initial, options }: AddPerson
               </div>
             )
           })}
+          <EmploymentField value={form.employmentStatus} onChange={employmentStatus => setForm(p => ({ ...p, employmentStatus }))} />
         </div>
         <div className="section-label !mb-3">
           <div className="section-label-bar" />

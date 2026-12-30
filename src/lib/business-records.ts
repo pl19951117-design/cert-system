@@ -20,6 +20,14 @@ export const REPORT_GROUPS = [
   { category: 'notice', label: '整改通知单' },
   { category: 'reply', label: '整改回复单' },
 ] as const
+export const CASE_FILE_GROUPS = [
+  { category: 'complaint', label: '起诉状' },
+  { category: 'summons', label: '传票' },
+  { category: 'judgment', label: '判决书' },
+  { category: 'other', label: '其他材料' },
+] as const
+export type CaseFileCategory = typeof CASE_FILE_GROUPS[number]['category']
+export type LegalEvent = { id: number; kind: 'hearing' | 'progress'; date: string; note: string | null }
 export type ReportCategory = typeof REPORT_GROUPS[number]['category']
 export const BUSINESS_CATEGORIES = ['起诉', '应诉'] as const
 export const CASE_TYPES = ['合同纠纷', '分包合同纠纷', '工资纠纷', '工伤纠纷', '其他'] as const
@@ -42,7 +50,9 @@ export function wanToYuan(value: string): string | null {
 export type ReportSummary = { id: number; fileName: string; fileSize: number; category: ReportCategory }
 export type BusinessRecord = {
   id: number; orgName: string | null; manager: string | null; amount: string | null
-  projectName?: string; inspectionDate?: string | null; party?: string | null
+  projectName?: string; inspectionDate?: string | null; replyDeadline?: string | null; party?: string | null
   caseNo?: string; businessCategory?: string | null; caseType?: string | null; hearingDate?: string | null; result?: string | null
   reports?: ReportSummary[]
+  events?: LegalEvent[]
+  files?: (Omit<ReportSummary, 'category'> & {category: CaseFileCategory})[]
 }

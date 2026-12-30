@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx'
-import { type BusinessKind, REPORT_GROUPS, type ReportSummary, yuanToWan, wanToYuan } from './business-records'
+import { type BusinessKind, type BusinessRecord, CASE_FILE_GROUPS, REPORT_GROUPS, type ReportSummary, yuanToWan, wanToYuan } from './business-records'
 
 export type ExcelKind = BusinessKind | 'exams' | 'education'
 export const examStatuses = ['待考', '已通过', '未通过', '已取证'] as const
@@ -8,7 +8,7 @@ export function ledgerColumns(kind: ExcelKind): [string, string][] {
   if (kind === 'exams') return [...common, ['name','姓名'],['idCard','身份证号'],['certType','证件类别'],['regDate','报名日期'],['isPassed','考试状态'],['certNo','证件编号'],['issueDate','发证日期'],['expiryDate','到期日期'],['issuer','发证机构']]
   if (kind === 'education') return [['name','姓名'],['certNo','证件编号'],['attended','继续教育'],['attendedDate','参加日期'],['note','备注']]
   return [...common, ...(kind === 'safety-inspections' ? [
-    ['projectName', '项目名称'], ['amount', '合同金额（万元）'], ['inspectionDate', '检查时间'], ...REPORT_GROUPS.map(group => [group.category, group.label + '（附件名称）']),
+    ['projectName', '项目名称'], ['amount', '合同金额（万元）'], ['inspectionDate', '检查时间'], ...REPORT_GROUPS.map(group => [group.category, group.label + '（附件名称）']), ['replyDeadline', '整改期限'],
   ] : [
     ['party', '当事人'], ['caseNo', '案件编号'], ['businessCategory', '业务类别'], ['caseType', '案件类型'], ['amount', '涉案金额（万元）'], ['hearingDate', '开庭时间'], ['result', '案件结果'],
   ]) as [string, string][]]
@@ -24,6 +24,18 @@ export function ledgerWorkbook(kind: ExcelKind, records: Record<string, unknown>
   sheet['!cols'] = columns.map(() => ({ wch: 24 }))
   const book = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(book, sheet, '台账')
+  if (!template && kind === 'legal-cases') {
+    const details: string[][] = [['案件编号', '类型', '日期', '内容或附件名称']]
+    for (const item of records as BusinessRecord[]) {
+      for (const event of item.events ?? []) details.push([item.caseNo || '', event.kind === 'hearing' ? '追加开庭' : '案件进展', event.date, event.note || ''])
+      for (const file of item.files ?? []) details.push([item.caseNo || '', CASE_FILE_GROUPS.find(group => group.category === file.category)?.label || '附件', '', file.fileName])
+    }
+    if (details.length > 1) {
+      const extra = XLSX.utils.aoa_to_sheet(details)
+      extra['!cols'] = [28, 18, 18, 56].map(wch => ({ wch }))
+      XLSX.utils.book_append_sheet(book, extra, '进展与附件（仅供核对）')
+    }
+  }
   if (template && (kind === 'exams' || kind === 'education')) {
     const note = kind === 'exams' ? '姓名必填。每行新增一条独立报名，证件和身份证号按文本填写，导入后可在详情中关联人员。' : '按当前年度、姓名和证件编号匹配已有证件，填写已参加或未参加。'
     XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['填写说明'],[note],['日期填写 YYYY-MM-DD，每批最多 1000 行。']]), '填写说明')
@@ -43,7 +55,7 @@ export function parseLedgerSheet(kind: ExcelKind, book: XLSX.WorkBook) {
   const header = (grid[0] || []).map(v => String(v).trim())
   const inputColumns = columns.filter(([key]) => kind !== 'safety-inspections' || !REPORT_GROUPS.some(group => group.category === key))
   for (const [key, title] of inputColumns) {
-    if (key === 'party' && !header.includes(title)) continue // v0.7.8 legal template
+    if ((key === 'party' || key === 'replyDeadline') && !header.includes(title)) continue // 兼容旧模板
     if (header.filter(v => v === title).length !== 1) throw new Error(`缺少或重复表头：${title}，请使用导入模板`)
   }
   const rows: Record<string, unknown>[] = []
@@ -54,7 +66,8 @@ export function parseLedgerSheet(kind: ExcelKind, book: XLSX.WorkBook) {
       const value = cells[header.indexOf(title)] ?? ''
       if (typeof value === 'number' && ['idCard','certNo','caseNo'].includes(key)) throw new Error(`第 ${index + 2} 行：${title} 请使用文本格式，避免丢失前导零或精度`)
       let text = String(value).trim()
-      if (key.endsWith('Date') && typeof value === 'number') {
+      if (key === 'replyDeadline' && !text) continue
+      if ((key.endsWith('Date') || key === 'replyDeadline') && typeof value === 'number') {
         const date = XLSX.SSF.parse_date_code(value, { date1904: !!book.Workbook?.WBProps?.date1904 })
         if (!date) throw new Error(`第 ${index + 2} 行日期无效`)
         text = `${date.y}-${String(date.m).padStart(2, '0')}-${String(date.d).padStart(2, '0')}`

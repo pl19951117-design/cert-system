@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import { logOp, recordChanges, type RecordChangeInput } from '@/lib/audit'
+import { logOp, recordCertHistory, recordChanges, type RecordChangeInput } from '@/lib/audit'
 import { CHANGE_TYPES } from '@/lib/change-log-stats'
 import { isValidIdCard } from '@/lib/idcard'
 import { importColumn as col, indexExistingPeople, matchImportPerson } from '@/lib/personnel/import'
@@ -75,10 +75,11 @@ export const POST = route({ roles: WRITER_ROLES }, async ({ req, session, accoun
         summary.duplicateCerts++
         continue
       }
-      await tx.certificate.create({ data: {
+      const certificate = await tx.certificate.create({ data: {
         personId, certType, certNo, expiryDate, issueDate,
         issuer: col(row, '发证机构', '颁发机构', '发证单位') || null,
       } })
+      await recordCertHistory(certificate, '创建', { changedBy: session.displayName || session.username, note: '人员导入' }, tx)
       summary.certsAdded++
       changes.push({ accountId, changeType: CHANGE_TYPES.CERT_ADD, person, cert: { certType, certNo, expiryDate } })
     }

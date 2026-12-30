@@ -94,7 +94,7 @@ afterAll(async () => {
 it('同一账套按到期自然日、通知单、开庭和登记状态汇总，不计已删除或已延期的教育记录', async () => {
   const summary = await getWorkSummary(accountId, now)
   expect(summary).toEqual({
-    today: '2026-09-01', educationYear: 2027, expired: 1, urgent: 3, warning: 2,
+    today: '2026-09-01', educationYear: 2027, reminderDays: 30, reminderCount: 3, overdueReplies: 0, expired: 1, urgent: 3, warning: 2,
     rectifications: 1, hearings: 2, openCases: 2, unclassifiedHearings: 1,
     passedExams: 2, education: 2, transfers: 5, overdueTransfers: 1,
   })

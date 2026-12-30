@@ -8,21 +8,10 @@ import { useId, useMemo, useState } from 'react'
 import { accountFetch } from '@/lib/api'
 import { Modal } from '@/components/Modal'
 import { toast } from '@/components/toast'
+import { matchExamPeople, candidateCard } from '@/lib/exam-workflow'
+import type { ExamSnapshot } from '@/server/exams/schemas'
 
-export type AdmitExam = {
-  id: number
-  name: string | null
-  idCard: string | null
-  orgName: string | null
-  manager: string | null
-  certType: string | null
-  regDate: string | null
-  isPassed: string
-  certNo: string | null
-  issueDate: string | null
-  expiryDate: string | null
-  issuer: string | null
-}
+export type AdmitExam = ExamSnapshot
 
 export type AdmitPerson = {
   id: number
@@ -84,21 +73,21 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
   const managers = useMemo(() => uniq(people.map(p => p.manager)), [people])
 
   // 前端预判重复：身份证号完全一致（强提示）/ 同名（弱提示）
-  const idCard = person.idCard.trim().toUpperCase()
   const name = person.name.trim()
-  const idMatch = idCard ? people.find(p => (p.idCard || '').trim().toUpperCase() === idCard) ?? null : null
-  const dupPerson = serverDup ?? idMatch
-  const nameMatches = dupPerson ? [] : people.filter(p => p.name.trim() === name && name)
+  const { strong, matches } = useMemo(() => matchExamPeople(
+    { idCard: person.idCard, name }, people,
+  ), [name, person.idCard, people])
+  const exact = serverDup ? [serverDup] : strong ? matches : []
 
   function certPayload() {
     return withCert ? cert : null
   }
 
-  async function post(body: unknown): Promise<boolean> {
+  async function post(body: Record<string, unknown>): Promise<boolean> {
     setSaving(true); setErr('')
     try {
       const res = await accountFetch(`/api/exams/${exam.id}/admit`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, expected: exam }),
       })
       if (res.ok) return true
       const data = await res.json().catch(() => ({})) as { error?: string; code?: string; details?: { existing?: { id: number } } }
@@ -118,6 +107,7 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
 
   async function admitNew(e: React.FormEvent) {
     e.preventDefault()
+    if (saving || exact.length) return
     if (!name) { setErr('姓名不能为空'); return }
     if (withCert && !cert.certType.trim()) { setErr('生成证件需要填写证件类别'); return }
     const ok = await post({ person, cert: certPayload() })
@@ -126,6 +116,7 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
 
   async function linkTo(p: AdmitPerson) {
     // 此人已有同类证件时不再重复生成（续证请在报名记录里选「续证目标证件」）
+    if (saving) return
     const genCert = withCert && !sameTypeCert(p)
     if (genCert && !cert.certType.trim()) { setErr('生成证件需要填写证件类别'); return }
     const ok = await post({ linkPersonId: p.id, cert: genCert ? cert : null })
@@ -134,8 +125,8 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
 
   /** 关联对象已有同类证件时提醒，避免重复生成 */
   function sameTypeCert(p: AdmitPerson) {
-    const t = cert.certType.trim()
-    return t ? p.certificates.find(c => (c.certType || '').trim() === t) : undefined
+    const t = cert.certType.trim().toUpperCase()
+    return t ? p.certificates.find(c => (c.certType || '').trim().toUpperCase() === t) : undefined
   }
 
   /** 重复/同名人员卡片（普通渲染函数，不作为组件，避免每次渲染重建） */
@@ -148,20 +139,20 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
             {p.name}<span className="ml-2 font-normal text-slate-500">{p.orgName || '未填写建制'}{p.manager ? ` · ${p.manager}` : ''}</span>
           </div>
           <div className="text-slate-400 mt-0.5 leading-relaxed">
-            {p.idCard || '未填身份证'} · {p.certificates.length} 本证件
+            {candidateCard(p.idCard)} · {p.certificates.length} 本证件
             {same && <span className="text-amber-600">（已有 {same.certType} 证，到期 {same.expiryDate || '—'}，关联后不会重复生成）</span>}
           </div>
         </div>
         <button type="button" disabled={saving} onClick={() => linkTo(p)}
           className="flex-shrink-0 text-xs font-semibold text-navy-700 hover:text-navy-900 disabled:opacity-50 whitespace-nowrap">
-          就是此人，关联 →
+          确认关联此人
         </button>
       </div>
     )
   }
 
   return (
-    <Modal onClose={onClose} title={`准入人员库 · ${exam.name || '未填写姓名'}`} size="lg">
+    <Modal onClose={() => { if (!saving) onClose() }} title={`准入人员库 · ${exam.name || '未填写姓名'}`} size="lg">
       <form onSubmit={admitNew} className="p-6" noValidate>
         <p className="text-xs text-slate-500 -mt-1 mb-5">
           {exam.certType || '未分类'} 类考试 <span className={`badge align-middle ${exam.isPassed === '已取证' ? 'badge-navy' : 'badge-green'}`}>{exam.isPassed}</span>
@@ -170,16 +161,16 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
         </p>
 
         {/* 重复提示 */}
-        {dupPerson ? (
+        {exact.length > 0 ? (
           <div role="alert" className="mb-5 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
             <div className="text-xs font-bold text-amber-800 mb-2">人员库中已有这个身份证号，不能重复建档</div>
-            {dupCard(dupPerson, true)}
+            {exact.map(p => dupCard(p, true))}
           </div>
-        ) : nameMatches.length > 0 && (
+        ) : matches.length > 0 && (
           <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-            <div className="text-xs font-semibold text-slate-600 mb-2">人员库中有同名人员，如果是同一个人，请直接关联：</div>
+            <div className="text-xs font-semibold text-slate-600 mb-2">人员库中有同名人员，请核对建制、负责人及身份证尾号。</div>
             <div className="space-y-2">
-              {nameMatches.slice(0, 3).map(p => dupCard(p, false))}
+              {matches.map(p => dupCard(p, false))}
             </div>
           </div>
         )}
@@ -237,9 +228,9 @@ export function AdmitModal({ exam, people, onClose, onDone }: Props) {
         {err && <div role="alert" className="mb-4 text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</div>}
 
         <div className="flex gap-3">
-          <button type="button" onClick={onClose} className="btn-secondary flex-1">取消</button>
-          <button type="submit" disabled={saving || !!dupPerson} className="btn-primary flex-1"
-            title={dupPerson ? '身份证号已存在，请使用上方的「关联」' : undefined}>
+          <button type="button" onClick={onClose} disabled={saving} className="btn-secondary flex-1">取消</button>
+          <button type="submit" disabled={saving || exact.length > 0} className="btn-primary flex-1"
+            title={exact.length ? '身份证号已存在，请使用上方的「关联」' : undefined}>
             {saving ? '处理中…' : '确认准入（新建人员）'}
           </button>
         </div>

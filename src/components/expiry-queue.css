@@ -96,3 +96,53 @@
   .duty-status { gap: 2px; }
   .duty-status button { padding-inline: 5px; }
 }
+
+/* 证件有效期和办理进度分列，避免误读为续证完成。 */
+.queue-exports, .follow-options, .follow-form footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.queue-full .queue-fields { flex: 1 1 100%; }
+.queue-full .queue-search input { width: 100%; }
+.queue-full .queue-fields select { width: clamp(130px, 17cqw, 184px); }
+.queue-full .duty-table { min-width: 782px; }
+.queue-full .duty-table :is(td,th):first-child { width: 20%; }
+.queue-full .queue-follow-cell { width: 112px; }
+.queue-full .duty-table .queue-follow-cell small { white-space: nowrap; }
+.queue-follow {
+  min-height: 29px;
+  padding-inline: 7px;
+  margin-left: -7px;
+  color: var(--brand);
+  border-radius: 4px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.queue-follow[data-progress="已完成"] { color: #21683b; }
+.queue-follow:hover, .follow-options button:hover { background: var(--brand-tint); }
+.queue-follow:active { background: #c8e4e1; }
+.follow-form { padding: 18px 24px; }
+.follow-form, .follow-form form { display: grid; gap: 13px; min-width: 0; color: var(--ink-1); font-size: 14px; }
+.follow-form label { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 550; }
+.follow-form :is(input,textarea) { width: 100%; min-width: 0; font-weight: 400; }
+.follow-form textarea { height: auto; min-height: 65px; resize: vertical; }
+.follow-form p:not(.form-error) { color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+.follow-options button {
+  min-height: 34px;
+  flex: 1 0 auto;
+  padding-inline: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--control-radius);
+  font-weight: 550;
+}
+.follow-options button[aria-pressed="true"] { background: var(--brand-tint); border-color: var(--brand); color: var(--brand-ink); }
+.follow-pair { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; }
+.follow-form footer { justify-content: flex-end; }
+.follow-history, .follow-subject { overflow-wrap: anywhere; }
+.follow-history h3 { font-size: 15px; font-weight: 650; margin-bottom: 7px; }
+.follow-history article { padding: 10px 0; border-top: 1px solid var(--line); }
+.follow-history article div { white-space: pre-wrap; }
+@container (max-width: 670px) {
+  .queue-full .queue-fields select { flex: 1; min-width: 120px; }
+}
+@media (max-width: 490px) {
+  .follow-pair { grid-template-columns: 1fr; }
+}

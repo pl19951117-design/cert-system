@@ -19,11 +19,12 @@ export function taskDay(value: string | null): string {
 }
 
 export function businessTask(kind: BusinessKind, value: string | null) {
-  if (kind === 'safety-inspections') return value === 'reply' ? value : ''
+  if (kind === 'safety-inspections') return value === 'reply' || value === 'overdue-reply' ? value : ''
   return value === 'hearing' || value === 'open' ? value : ''
 }
 
 export function matchesBusinessTask(row: BusinessRecord, task: ReturnType<typeof businessTask>, today: string) {
+  if (task === 'overdue-reply') return needsReply(row.reports ?? []) && !!row.replyDeadline && row.replyDeadline < today
   if (task === 'reply') return needsReply(row.reports ?? [])
   if (task === 'open') return isOpenCase(row)
   if (task === 'hearing') return isUpcomingHearing(row, today)

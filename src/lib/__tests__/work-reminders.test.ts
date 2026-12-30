@@ -3,7 +3,7 @@ import type { WorkSummary } from '../work-items'
 import { reminderBody, reminderKeys, shouldRemind } from '../work-reminders'
 
 const base: WorkSummary = {
-  today: '2026-12-31', educationYear: 2027, expired: 0, urgent: 0, warning: 3,
+  today: '2026-12-31', educationYear: 2027, reminderDays: 30, reminderCount: 0, overdueReplies: 0, expired: 0, urgent: 0, warning: 3,
   rectifications: 2, hearings: 0, openCases: 6, unclassifiedHearings: 0,
   passedExams: 2, education: 8, transfers: 5, overdueTransfers: 0,
 }
@@ -11,7 +11,7 @@ const base: WorkSummary = {
 it('系统通知只汇总紧急事项，不含个人信息', () => {
   expect(reminderBody(base)).toBe('')
   expect(shouldRemind(base, false, null)).toBe(false)
-  const urgent = { ...base, expired: 2, urgent: 1, hearings: 3, overdueTransfers: 1 }
+  const urgent = { ...base, expired: 2, urgent: 1, reminderCount: 1, hearings: 3, overdueTransfers: 1 }
   expect(reminderBody(urgent)).toBe('证件过期 2 本 · 30 天内到期 1 本 · 7 天内开庭 3 件 · 转入转出超期 1 条')
 })
 

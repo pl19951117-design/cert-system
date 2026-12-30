@@ -1,0 +1,47 @@
+.exam-header { gap: 9px; }
+.exam-header > .flex-1 { min-width: min(100%, 196px); }
+.exam-tool-body {
+  display: flex; flex-direction: column; gap: 14px; padding: 18px 22px;
+  color: var(--ink-2); font-size: 13px; line-height: 1.55; font-variant-numeric: tabular-nums;
+}
+.exam-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.exam-tools input.input-refined { flex: 1 1 240px; min-width: 0; }
+.exam-tools select.input-refined { width: auto; }
+.exam-action-row { padding-top: 12px; border-top: 1px solid var(--line); }
+.exam-action-row > span { margin-right: auto; color: var(--ink-1); font-weight: 550; }
+.exam-scroll {
+  max-height: clamp(125px, calc(85dvh - 260px), 50dvh);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  scrollbar-gutter: stable;
+}
+.exam-scroll .table-premium :is(th, td) { padding: 8px 12px; }
+.exam-scroll .table-premium th { position: sticky; top: 0; background: var(--surface-subtle); z-index: 1; }
+.exam-scroll :is(strong, td) { color: var(--ink-1); }
+.exam-scroll td small { display: block; color: var(--ink-2); font-size: 12px; }
+.exam-scroll td select { min-width: 105px; }
+.exam-scroll > p { padding: 18px; text-align: center; }
+.exam-stages { display: grid; color: var(--ink-1); }
+.exam-stages > div { display: flex; align-items: center; padding-block: 10px; border-top: 1px solid var(--line); }
+.exam-stages dt { flex: 1; color: var(--ink-2); }
+.exam-stages dd { font-weight: 600; }
+.exam-stages a { color: var(--brand); text-decoration: underline; text-underline-offset: 3px; }
+.exam-matches {
+  display: grid; gap: 4px; max-height: 165px; overflow-y: auto;
+  color: var(--ink-2); font-size: 12px;
+}
+.exam-matches button {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 8px; background: var(--surface); border-radius: var(--control-radius);
+  min-height: var(--control-size); text-align: left; overflow-wrap: anywhere;
+}
+.exam-matches strong { color: var(--brand); white-space: nowrap; }
+.exam-matches button:hover { background: var(--brand-tint); }
+.exam-matches button:active { background: var(--line); }
+.exam-matches button:focus-visible { outline-offset: -2px; }
+[data-exam-progress]:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-height: 700px) {
+  .exam-tool-body { padding: 12px 16px; gap: 9px; }
+  .exam-scroll .table-premium :is(th, td) { padding: 6px 9px; }
+}

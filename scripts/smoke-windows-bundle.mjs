@@ -175,6 +175,9 @@ try {
     // Keep these records outside the 2026 defence / dated inspection filters checked below.
     const pending = after.find(row => row.projectName === 'Imported safety')
     assert.ok(pending, 'Missing undated inspection fixture')
+    await request('/api/safety-inspections/' + pending.id, {
+      ...json({ ...pending, replyDeadline: '2020-01-01' }), method: 'PUT',
+    })
     const upload = category => {
       const form = new FormData()
       form.set('file', new Blob([bytes]), category + '.txt')
@@ -196,6 +199,7 @@ try {
     assert.ok(due.some(row => row.name === '顾昭然'))
     assert.deepEqual([counts.expired, counts.urgent, counts.warning], [1, 1, 1])
     assert.equal(counts.rectifications, 1)
+    assert.equal(counts.overdueReplies, 1)
     assert.equal(counts.hearings, beforeHearing.hearings + 1)
     assert.equal(counts.openCases, 3)
     assert.equal(counts.passedExams, 1)
@@ -218,8 +222,75 @@ try {
     await upload('reply')
     await request('/api/transfer-plans/' + plan.id, { ...json({ status: 'done' }), method: 'PUT' })
     const completed = await work()
+    assert.equal(completed.overdueReplies, 0)
     assert.deepEqual([completed.rectifications, completed.transfers, completed.overdueTransfers], [0, 0, 0])
     console.log('PASS: seven task categories, authentication, account isolation and completed tasks removed')
+
+    const conflict = async (url, options) => {
+      const response = await fetch(base + url, { ...options, headers: { Cookie: cookie, ...options.headers } })
+      assert.equal(response.status, 409, url + ' must reject the stale snapshot')
+    }
+    const alerts = async () => (await request('/api/alerts?followUp=1')).json()
+    const queue = await alerts()
+    const cert = queue.certs.find(c => c.person.name === '陈思远')
+    assert.equal(queue.reminderDays, 30)
+    const settings = { ...json({ expected: 30, days: 180 }), method: 'PATCH' }
+    await request('/api/alerts', settings)
+    await conflict('/api/alerts', settings)
+    assert.equal((await work()).reminderDays, 180)
+    const followUrl = '/api/alerts/' + cert.id + '/follow-ups'
+    const follow = json({ expiryDate: cert.expiryDate, previousId: cert.followUp?.id ?? null,
+      status: '已完成', notifiedAt: null, handler: '经办人甲', note: '测试办理' })
+    await request(followUrl, follow)
+    await conflict(followUrl, follow)
+    assert.equal((await alerts()).certs.find(c => c.id === cert.id).followUp.status, '已完成')
+    const otherCompany = { Cookie: adminCookie + '; cert-account=second' }
+    assert.equal((await fetch(base + followUrl, { headers: otherCompany })).status, 404)
+
+    const batch = { ids: [cert.personId], patch: { employmentStatus: '退休', manager: '批量修改' } }
+    const preview = await (await request('/api/personnel/batch', json(batch))).json()
+    assert.equal(preview.updated, 0)
+    assert.equal(preview.changes[0].before.employmentStatus, '在职')
+    const apply = json({ ...batch, revision: preview.revision })
+    assert.equal((await (await request('/api/personnel/batch', apply)).json()).updated, 1)
+    await conflict('/api/personnel/batch', apply)
+    const personUrl = '/api/personnel/' + cert.personId
+    assert.equal((await (await request(personUrl)).json()).employmentStatus, '退休')
+    const attachment = new FormData()
+    attachment.set('file', new Blob([bytes], { type: 'text/plain' }), '附件.txt')
+    attachment.set('certId', String(cert.id))
+    await request(personUrl + '/attachments', { method: 'POST', body: attachment })
+    for (const [url, ids] of [
+      ['/api/personnel/attachments-zip', batch.ids],
+      ['/api/safety-inspections/archive', [inspection.id, pending.id]],
+    ]) {
+      const archive = await request(url, json({ ids }))
+      assert.match(archive.headers.get('content-type'), /^application\/zip/)
+      assert.equal(Buffer.from(await archive.arrayBuffer()).subarray(0, 2).toString(), 'PK')
+    }
+
+    const exam = exams.find(e => e.name === 'Imported exam')
+    const grade = json({ rows: [{ id: exam.id, expected: exam, result: '已通过' }] })
+    assert.equal((await (await request('/api/exams/results', grade)).json()).updated, 1)
+    await conflict('/api/exams/results', grade)
+    assert.equal((await work()).passedExams, completed.passedExams + 1)
+
+    const caseUrl = '/api/legal-cases/' + legal.find(row => row.caseNo === 'Imported legal').id
+    for (const note of ['上午', '下午']) {
+      await request(caseUrl + '/events', json({ kind: 'hearing', date: initial.today, note }))
+    }
+    assert.equal((await work()).hearings, completed.hearings + 1, 'Multiple hearings must count once per case')
+    const file = new FormData()
+    file.set('file', new Blob([bytes], { type: 'text/plain' }), '庭审材料.txt')
+    file.set('category', 'summons')
+    const doc = await (await request(caseUrl + '/files', { method: 'POST', body: file })).json()
+    const docUrl = caseUrl + '/files?file=' + doc.id
+    const inline = await request(docUrl + '&inline=1')
+    assert.match(inline.headers.get('content-disposition'), /^inline;/)
+    assert.deepEqual(Buffer.from(await inline.arrayBuffer()), bytes)
+    assert.match((await request(docUrl)).headers.get('content-disposition'), /^attachment;/)
+    assert.equal((await fetch(base + docUrl, { headers: otherCompany })).status, 404)
+    console.log('PASS: alert settings and history, personnel and exam batches, conflicts, ZIP archives, hearing reminders and case files')
   }
   const exported = await request('/api/backup/export-full')
   assert.equal(Buffer.from(await exported.arrayBuffer()).subarray(0,2).toString(), 'PK')

@@ -43,7 +43,7 @@ it('只有计划日期早于今天且仍待办理的登记才超期', () => {
 
 it('总数不重复叠加开庭中的未结案案件和已超期的转入转出登记', () => {
   const summary = {
-    today: '2026-12-31', educationYear: 2027, expired: 1, urgent: 2, warning: 3,
+    today: '2026-12-31', educationYear: 2027, reminderDays: 30, reminderCount: 2, overdueReplies: 0, expired: 1, urgent: 2, warning: 3,
     rectifications: 1, hearings: 5, openCases: 6, unclassifiedHearings: 2,
     passedExams: 3, education: 5, transfers: 2, overdueTransfers: 1,
   }

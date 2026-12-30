@@ -104,7 +104,7 @@ export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
             <div className="min-w-0">
               <div className="text-[19px] font-semibold break-all pr-8">{p.name}</div>
               <div className="text-xs text-slate-500 mt-1 truncate">
-                {p.orgName || '未填写建制'}<span className="mx-1.5 opacity-50">·</span>负责人 {p.manager || '—'}
+                {p.employmentStatus ?? '在职'} · {p.orgName || '未填写建制'}<span className="mx-1.5 opacity-50">·</span>负责人 {p.manager || '—'}
               </div>
             </div>
           </div>
@@ -113,7 +113,7 @@ export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
               编辑信息
             </button>}
             <Link href={`/personnel/${p.id}`} className="btn-primary !px-3 !py-1.5 !text-xs">
-              {onEdit ? '证件管理' : '查看证件'}
+              个人档案
             </Link>
             <Link href={`/personnel/${p.id}/print`} className="btn-secondary !px-3 !py-1.5 !text-xs">
               打印
@@ -213,7 +213,7 @@ export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
               </ol>
             )}
             {history && history.length > 8 && (
-              <Link href={`/personnel/${p.id}`} className="mt-3 inline-block text-xs text-navy-600 hover:text-navy-800 font-medium">
+              <Link href={`/personnel/${p.id}?tab=history`} className="mt-3 inline-block text-xs text-navy-600 hover:text-navy-800 font-medium">
                 查看全部 {history.length} 条 →
               </Link>
             )}

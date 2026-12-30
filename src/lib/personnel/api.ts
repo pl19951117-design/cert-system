@@ -43,7 +43,8 @@ export const personnelApi = {
   list: () => getJSON<Person[]>('/api/personnel'),
 
   // accountFetch — modal 内联处理错误（避免与 apiFetch 的 toast 重复）
-  create: (data: Record<string, string>) => accountFetch('/api/personnel', json(data)),
+  create: (data: Record<string, string>, firstCert?: Record<string, string>) =>
+    accountFetch('/api/personnel', json({ ...data, firstCert })),
   syncSocial: (rows: ImportRow[], revision?: string) =>
     accountFetch('/api/personnel/sync-social', json({ rows, preview: !revision, revision })),
 

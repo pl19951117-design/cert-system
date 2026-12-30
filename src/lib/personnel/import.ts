@@ -1,4 +1,5 @@
 import { isValidIdCard } from '@/lib/idcard'
+import { normalizedNumber } from './duplicates'
 import type { ImportRow } from './api'
 
 type SheetRow = Record<string, string | number | null>
@@ -30,7 +31,17 @@ export function matchImportPerson(row: SheetRow, existing: ReadonlyMap<string, n
   return { name, idCard, existingId }
 }
 
-export function buildImportPreview(rows: ImportRow[], people: readonly PersonIdentity[]) {
+type PreviewPerson = PersonIdentity & { certificates?: { certNo: string | null }[] }
+
+export function buildImportPreview(rows: ImportRow[], people: readonly PreviewPerson[]) {
+  const numbers = new Set<string>()
+  for (const person of people) {
+    for (const cert of person.certificates ?? []) {
+      const number = normalizedNumber(cert.certNo)
+      if (number) numbers.add(number)
+    }
+  }
+  const duplicateRows: number[] = []
   const existing = indexExistingPeople(people)
   const newCards = new Set<string>()
   const sample: { row: number; name: string; idCard: string; status: string; issue: string }[] = []
@@ -59,9 +70,17 @@ export function buildImportPreview(rows: ImportRow[], people: readonly PersonIde
       invalidId++
       issue = '身份证校验失败'
     }
+    const certNo = normalizedNumber(importColumn(row, '证件编号', '证书编号', '编号'))
+    if (name && certNo && importColumn(row, '证件类别', '证件类型', '证书类别', '证书名称')) {
+      if (numbers.has(certNo)) {
+        duplicateRows.push(i + 2)
+        issue = [issue, '证件编号重复'].filter(Boolean).join('、')
+      }
+      numbers.add(certNo)
+    }
     if (sample.length < 300) sample.push({ row: i + 2, name: name || '(空)', idCard: idCard || '', status, issue })
   }
-  return { rows, total: rows.length, newCount, existCount, additionalCount, invalidId, noName, sample }
+  return { rows, total: rows.length, newCount, existCount, additionalCount, invalidId, noName, duplicateRows, sample }
 }
 
 export type ImportPreviewData = ReturnType<typeof buildImportPreview>

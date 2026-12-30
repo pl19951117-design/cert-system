@@ -12,6 +12,10 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { ChevronDown, Columns3, Download, FileDown, FileUp, ListTree, Plus, RefreshCw, Search, Users } from 'lucide-react'
+import { SavedFilters } from './_components/SavedFilters'
+import { BatchActions } from './_components/BatchActions'
+import { duplicateIds } from '@/lib/personnel/duplicates'
+import { filtersKey } from '@/lib/personnel/saved-filters'
 import { RosterExport } from './_components/RosterExport'
 import { ActionMenu } from '@/components/action-menu'
 import { toast } from '@/components/toast'
@@ -27,6 +31,7 @@ import {
   buildPrecomputedMaps,
 } from '@/lib/personnel/precompute'
 import {
+  EMPTY_FILTERS,
   derivePersonnelView,
   hasAnyFilter,
   type PersonnelView,
@@ -36,7 +41,7 @@ import {
   exportPersonnelExcel,
   parseExcelRows,
 } from '@/lib/personnel/exporter'
-import type { FilterState, FlatRow, Person } from '@/lib/personnel/types'
+import { EMPLOYMENT_STATUSES, type FilterState, type FlatRow, type Person } from '@/lib/personnel/types'
 
 import { AddPersonModal }        from './_components/AddPersonModal'
 import { EditPersonModal }       from './_components/EditPersonModal'
@@ -72,9 +77,9 @@ const PAGE_SIZE = 50
 const AUTO_COLLAPSE_ROWS = 200
 
 function tableColumns(grouped: boolean, details: boolean) {
-  return ['序号', '姓名', '证件类别', '证件编号', '有效期', '证书状态',
+  return ['选择', '序号', '姓名', '证件类别', '证件编号', '有效期', '证书状态',
     ...(grouped ? [] : ['归属建制']), '负责人', '社保情况',
-    ...(details ? ['身份证号', '年龄', '学历', '工程师'] : []), '操作']
+    ...(details ? ['人员状态', '身份证号', '年龄', '学历', '工程师'] : []), '操作']
 }
 
 type ViewMode = 'grouped' | 'flat'
@@ -122,6 +127,8 @@ export default function PersonnelPage() {
   const [showBulk, setShowBulk]             = useState(false)
   const [importPreview, setImportPreview]   = useState<ImportPreviewData | null>(null)
   const [importMsg, setImportMsg]           = useState('')
+  const [savedKey, setSavedKey] = useState('')
+  const [selected, setSelected] = useState<Set<number>>(new Set())
   const [canWrite, setCanWrite] = useState(false)
   const [pendingAction, setPendingAction] = useState<RowAction | null>(null)
   const [saving, setSaving] = useState(false)
@@ -135,6 +142,7 @@ export default function PersonnelPage() {
   const [fName,       setFName]       = useState(initialCommand.search)
   const [fEducation,  setFEducation]  = useState('')
   const [fEngineer,   setFEngineer]   = useState('')
+  const [fEmployment, setFEmployment] = useState('')
   const [fAge,        setFAge]        = useState('')
   const [fSocial,     setFSocial]     = useState('')
   const [fCertType,   setFCertType]   = useState<string[]>([])
@@ -154,6 +162,7 @@ export default function PersonnelPage() {
   const [viewChoice, setViewChoice] = useState<ViewMode | null>(null)
   const viewMode = viewChoice ?? savedViewMode
   function switchView(m: ViewMode) {
+    if (m !== viewMode) setSelected(new Set())
     setViewChoice(m)
     try { localStorage.setItem('personnel-view', m) } catch { /* 忽略 */ }
   }
@@ -163,6 +172,7 @@ export default function PersonnelPage() {
 
   // 筛选事件与分页/分组重置一起提交，避免先渲染旧页再用 effect 纠正。
   function resetFilterView() {
+    setSelected(new Set())
     tableRef.current?.scrollTo(0, 0)
     setPage(1)
     setGroupMode('auto')
@@ -198,14 +208,20 @@ export default function PersonnelPage() {
   // 只读账号保留查询、打印和导出，写操作仍由服务端逐项校验。
   useEffect(() => {
     let active = true
-    getJSON<{ role: string }>('/api/auth/me')
-      .then(({ role }) => { if (active) setCanWrite(role === 'editor' || role === 'super_admin') })
+    getJSON<{ role: string; userId: number }>('/api/auth/me')
+      .then(({ role, userId }) => {
+        if (!active) return
+        setCanWrite(role === 'editor' || role === 'super_admin')
+        const account = document.getElementById('main-content')?.dataset.account
+        if (account) setSavedKey(filtersKey(userId, account))
+      })
       .catch(() => { /* 身份尚未确认时只显示读取入口 */ })
     return () => { active = false }
   }, [])
 
   // === 数据加载 ===
   async function load() {
+    setSelected(new Set())
     setLoading(true)
     setLoadError(false)
     try {
@@ -227,12 +243,13 @@ export default function PersonnelPage() {
 
   // === 派生数据（precompute → filter → page）===
   const maps = useMemo(() => buildPrecomputedMaps(people), [people])
+  const duplicates = useMemo(() => duplicateIds(people), [people])
   const dropdowns = useMemo(() => buildDropdownOptions(people), [people])
 
   const filters: FilterState = useMemo(() => ({
     org: fOrg, manager: fManager, name: fName, education: fEducation, engineer: fEngineer,
-    age: fAge, social: fSocial, certTypes: fCertType, certStatus: fCertStatus,
-  }), [fOrg, fManager, fName, fEducation, fEngineer, fAge, fSocial, fCertType, fCertStatus])
+    age: fAge, employment: fEmployment, social: fSocial, certTypes: fCertType, certStatus: fCertStatus,
+  }), [fOrg, fManager, fName, fEducation, fEngineer, fAge, fEmployment, fSocial, fCertType, fCertStatus])
 
   const view: PersonnelView = useMemo(
     () => derivePersonnelView(people, filters, maps),
@@ -240,7 +257,7 @@ export default function PersonnelPage() {
   )
   const { filtered, flatRows, certStats, totalCerts } = view
   const columns = tableColumns(viewMode === 'grouped', details)
-  const extraCount = [fEducation, fEngineer, fAge, fSocial].filter(Boolean).length
+  const extraCount = [fEducation, fEngineer, fAge, fSocial, fEmployment].filter(Boolean).length
 
   const totalPages = Math.max(1, Math.ceil(flatRows.length / PAGE_SIZE))
   const pageSafe = Math.min(page, totalPages)
@@ -272,6 +289,22 @@ export default function PersonnelPage() {
     setGroupOverrides(new Map())
   }
   const openGroupCount = groups.filter(g => isGroupOpen(g.org)).length
+
+  // 每本证件一行，但勾选和修改都以人员为单位。平铺可跨页勾选。
+  const visibleIds = [...new Set((viewMode === 'flat'
+    ? pagedRows
+    : groups.filter(group => isGroupOpen(group.org)).flatMap(group => group.rows)
+  ).map(row => row.person.id))]
+  const selectedVisible = visibleIds.filter(id => selected.has(id)).length
+  function toggleSelection(ids: number[], checked: boolean) {
+    const next = new Set(selected)
+    for (const id of ids) {
+      if (checked) next.add(id)
+      else next.delete(id)
+    }
+    if (next.size > 5000) return toast('一次最多选择 5000 人，请缩小筛选范围', 'error')
+    setSelected(next)
+  }
 
   const drawerPerson = drawerId !== null ? people.find(p => p.id === drawerId) ?? null : null
 
@@ -321,22 +354,38 @@ export default function PersonnelPage() {
     setRegrouping(false)
   }
 
-  function resetFilters() {
-    setFOrg(''); setFManager(''); setFName(''); setFEducation(''); setFEngineer('')
-    setFAge(''); setFSocial(''); setFCertType([]); setFCertStatus('')
+  function applyFilters(next: FilterState) {
+    setFOrg(next.org)
+    setFManager(next.manager)
+    setFName(next.name)
+    setFEducation(next.education)
+    setFEngineer(next.engineer)
+    setFAge(next.age)
+    setFSocial(next.social)
+    setFEmployment(next.employment ?? '')
+    setFCertType(next.certTypes)
+    setFCertStatus(next.certStatus)
     resetFilterView()
   }
+
+  const resetFilters = () => applyFilters(EMPTY_FILTERS)
 
   /** 证件字段优先，切换详细列只影响当前视图，不改变导出范围。 */
   function renderRow(row: FlatRow, seq: number, grouped: boolean) {
     const { person: p, cert: c } = row
     const st: CertStatusKey = c ? (maps.certStatusMap.get(c.id) ?? 'none') : 'none'
     return (
-      <tr key={`${p.id}-${c?.id ?? 'no'}`} data-selected={drawerId === p.id}>
+      <tr key={`${p.id}-${c?.id ?? 'no'}`} data-selected={drawerId === p.id || selected.has(p.id)}>
+        <td className="people-select">
+          <input type="checkbox" data-person-select={p.id} aria-label={`选择 ${p.name}（#${p.id}）`}
+            checked={selected.has(p.id)} onChange={e => toggleSelection([p.id], e.target.checked)} />
+        </td>
         <td className="people-seq">{seq}</td>
         <td>
           <button type="button" className="people-name" onClick={() => setDrawerId(p.id)}
             title={p.name} aria-label={`查看 ${p.name} 的详情`}>{p.name}</button>
+          {p.employmentStatus && p.employmentStatus !== '在职' && <span className="people-employment">{p.employmentStatus}</span>}
+          {duplicates.has(p.id) && <span className="people-duplicate" title="本账套存在相同身份证号或证件编号，请核对">疑似重复</span>}
         </td>
         <td className="people-text" title={c?.certType ?? undefined}>{c?.certType || '—'}</td>
         <td className="people-number" title={c?.certNo ?? undefined}>{c?.certNo || '—'}</td>
@@ -346,6 +395,7 @@ export default function PersonnelPage() {
         <td className="people-text" title={p.manager ?? undefined}>{p.manager || '—'}</td>
         <td className="people-text" title={p.socialSecurity ?? undefined}>{p.socialSecurity || '—'}</td>
         {details && <>
+          <td>{p.employmentStatus ?? '在职'}</td>
           <td>{p.idCard || '—'}</td>
           <td>{maps.ageMap.get(p.id) ?? '—'}</td>
           <td className="people-text">{p.education || '—'}</td>
@@ -354,7 +404,7 @@ export default function PersonnelPage() {
         <td>
           <div className="people-actions">
             {canWrite && <button onClick={() => setEditPerson(p)}>编辑</button>}
-            <Link href={`/personnel/${p.id}`}>{canWrite ? '证件管理' : '查看详情'}</Link>
+            <Link href={`/personnel/${p.id}`}>个人档案</Link>
             {canWrite && c && <button onClick={() => setPendingAction({ action: '延期', row })}
               disabled={!c.expiryDate} title={c.expiryDate ? '有效期延长三年' : '请先填写有效期'}>延期</button>}
             {canWrite && <button className="people-remove" onClick={() => setPendingAction({ action: c ? '删除证件' : '删除人员', row })}>
@@ -430,6 +480,14 @@ export default function PersonnelPage() {
         {showMoreFilters && (
           <div className="people-criteria people-extra">
             <div>
+              <label htmlFor="person-more-employment">人员状态</label>
+              <select id="person-more-employment" value={fEmployment} onChange={e => changeFilter(setFEmployment, e.target.value)}
+                className="input-refined">
+                <option value="">全部</option>
+                {EMPLOYMENT_STATUSES.map(status => <option key={status}>{status}</option>)}
+              </select>
+            </div>
+            <div>
               <label htmlFor="person-more-education">学历</label>
               <select id="person-more-education" value={fEducation} onChange={e => changeFilter(setFEducation, e.target.value)}
                 className="input-refined">
@@ -475,6 +533,7 @@ export default function PersonnelPage() {
             <button key={item.value} type="button" aria-pressed={fCertStatus === item.value}
               onClick={() => changeFilter(setFCertStatus, item.value)}>{item.label}</button>
           ))}
+          {savedKey && <SavedFilters storageKey={savedKey} filters={filters} apply={applyFilters} />}
         </div>
 
         {!loading && !loadError && (
@@ -492,12 +551,16 @@ export default function PersonnelPage() {
                 <button type="button" onClick={() => setAllGroups(false)} disabled={!openGroupCount}>全部收起</button>
               </>}
               <button type="button" onClick={() => setDetails(v => !v)} aria-pressed={details}
-                title="显示身份证号、年龄、学历和工程师信息"><Columns3 size={15} aria-hidden />详细列</button>
+                title="显示人员状态、身份证号、年龄、学历和工程师信息"><Columns3 size={15} aria-hidden />详细列</button>
               <button type="button" onClick={() => setShowStats(v => !v)} aria-expanded={showStats && totalCerts > 0}
                 disabled={!totalCerts}>分类统计<ChevronDown size={14} aria-hidden className={showStats && totalCerts > 0 ? 'rotate-180' : ''} /></button>
             </div>
           </div>
         )}
+
+        {selected.size > 0 && !loading && !loadError && <BatchActions
+          ids={[...selected]} canWrite={canWrite} options={dropdowns} clear={() => setSelected(new Set())} reload={load}
+        />}
 
         {showStats && !loading && !loadError && totalCerts > 0 && (
           <div className="people-stats">
@@ -571,7 +634,14 @@ export default function PersonnelPage() {
             <thead className={viewMode === 'grouped' && openGroupCount === 0 ? 'sr-only' : undefined}>
               <tr>
                 {columns.map(h => (
-                  <th key={h} scope="col">{h}</th>
+                  <th key={h} scope="col" className={h === '选择' ? 'people-select' : undefined}>
+                    {h === '选择' ? <input type="checkbox"
+                      aria-label={viewMode === 'flat' ? '全选当前页人员' : '全选已展开的人员'}
+                      disabled={!visibleIds.length}
+                      ref={node => { if (node) node.indeterminate = selectedVisible > 0 && selectedVisible < visibleIds.length }}
+                      checked={visibleIds.length > 0 && selectedVisible === visibleIds.length}
+                      onChange={e => toggleSelection(visibleIds, e.target.checked)} /> : h}
+                  </th>
                 ))}
               </tr>
             </thead>

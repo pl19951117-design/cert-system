@@ -7,15 +7,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { certExpiry, statusLabel } from '@/lib/cert-status'
 import { getJSON } from '@/lib/api'
 
-type Cert = {
-  id: number; certType: string | null; certNo: string | null
-  issueDate: string | null; expiryDate: string | null; issuer: string | null
-}
-type Person = {
-  id: number; name: string; orgName: string | null; manager: string | null
-  idCard: string | null; birthYear: number | null; education: string | null
-  engineer: string | null; socialSecurity: string | null; certificates: Cert[]
-}
+import type { Person } from '@/lib/personnel/types'
 
 function getAge(idCard: string | null, birthYear: number | null): string {
   if (idCard && idCard.length === 18) {
@@ -51,6 +43,7 @@ export default function PersonPrintPage() {
 
   const info: [string, string][] = [
     ['姓名', person.name],
+    ['人员状态', person.employmentStatus || '在职'],
     ['归属建制', person.orgName || '—'],
     ['负责人', person.manager || '—'],
     ['身份证号', person.idCard || '—'],

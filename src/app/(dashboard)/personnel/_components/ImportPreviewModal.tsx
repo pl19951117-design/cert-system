@@ -79,6 +79,13 @@ export function ImportPreviewModal({ preview, onClose, onComplete }: ImportPrevi
           {preview.additionalCount > 0 && (
             <p className="text-xs text-slate-600 mt-2">同批新增人员的其他证件会一并导入，即使选择「跳过」也会保留。</p>
           )}
+          {preview.duplicateRows.length > 0 && (
+            <p className="text-xs text-amber-800 mt-2">
+              第 {preview.duplicateRows.slice(0, 10).join('、')} {preview.duplicateRows.length > 10 ? '等' : ''}
+              行的证件编号与本账套或本次导入的其他记录重复，共 {preview.duplicateRows.length} 行，请核对。
+              同一人员类别、证号和有效期均相同的证件将跳过。
+            </p>
+          )}
           {preview.invalidId > 0 && (
             <p className="text-[11px] text-orange-500 mt-2">
               提示：{preview.invalidId} 行身份证校验未通过，仍会按原值导入，请核对。

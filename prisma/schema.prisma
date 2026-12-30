@@ -29,6 +29,7 @@ model Account {
   sortOrder   Int?
   createdAt   DateTime @default(now())
 
+  reminderDays Int @default(30)
   members       AccountMember[]
   sharedFiles SharedFile[]
   safetyInspections SafetyInspection[]
@@ -86,6 +87,7 @@ model Person {
   birthYear      Int?
   education      String?
   engineer       String?
+  employmentStatus String @default("在职")
   socialSecurity String?
   createdAt      DateTime @default(now())
   deletedAt      DateTime?
@@ -110,6 +112,7 @@ model Certificate {
   person      Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
   attachments Attachment[]
   educations  CertEducation[]
+  followUps   CertFollowUp[]
 }
 
 // 继续教育登记：某本证件在某个到期年度是否已参加继续教育（一本证件每年度一条）
@@ -253,6 +256,7 @@ model SafetyInspection {
   rectification String?
   createdAt DateTime @default(now())
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  replyDeadline String?
   reports SafetyReport[]
   @@index([accountId])
 }
@@ -280,6 +284,8 @@ model LegalCase {
   businessCategory String?
   caseType String?
   amount String?
+  events LegalEvent[]
+  files LegalFile[]
   hearingDate String?
   result String?
   createdAt DateTime @default(now())
@@ -300,4 +306,42 @@ model SharedFile {
   createdAt DateTime @default(now())
 
   @@index([accountId, id])
+}
+
+model CertFollowUp {
+  id         Int      @id @default(autoincrement())
+  certId     Int
+  expiryDate String
+  status     String
+  notifiedAt String?
+  handler    String
+  note       String?
+  recordedBy String
+  createdAt  DateTime @default(now())
+  certificate Certificate @relation(fields: [certId], references: [id], onDelete: Cascade)
+  @@index([certId, expiryDate, id])
+}
+
+model LegalEvent {
+  id        Int      @id @default(autoincrement())
+  caseId    Int
+  kind      String
+  date      String
+  note      String?
+  createdAt DateTime @default(now())
+  legalCase LegalCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  @@index([caseId, date])
+}
+
+model LegalFile {
+  id        Int      @id @default(autoincrement())
+  caseId    Int
+  category  String
+  fileName  String
+  mimeType  String
+  fileSize  Int
+  fileData  Bytes
+  createdAt DateTime @default(now())
+  legalCase LegalCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  @@index([caseId])
 }

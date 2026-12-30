@@ -23,3 +23,20 @@ export const examFormSchema = examRecordSchema.extend({
 })
 
 export type ExamInput = z.infer<typeof examFormSchema>
+
+// 保留原始值（包括历史空字符串），以便预览后逐字段检查并发修改。
+const text = z.string().nullable()
+export const examSnapshot = z.object({
+  id: z.number().int().positive(), isPassed: z.string(),
+  personId: z.number().int().positive().nullable(), certId: z.number().int().positive().nullable(),
+  certLinked: z.boolean(), orgName: text, manager: text, name: text, idCard: text,
+  regDate: text, certType: text, certNo: text, issueDate: text, expiryDate: text, issuer: text,
+})
+export type ExamSnapshot = z.infer<typeof examSnapshot>
+
+export const renewalSnapshot = z.object({
+  id: z.number().int().positive(), certType: text, certNo: text, issueDate: text, expiryDate: text, issuer: text,
+})
+export type RenewalSnapshot = z.infer<typeof renewalSnapshot>
+export const createExamSchema = examFormSchema.extend({ expectedTarget: renewalSnapshot.optional() })
+export const editExamSchema = createExamSchema.extend({ expected: examSnapshot.optional() })

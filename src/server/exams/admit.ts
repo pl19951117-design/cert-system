@@ -7,9 +7,11 @@
 
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import { checkNewCertificate } from '@/lib/exam-cert'
+import { checkExamIdentity, checkNewCertificate } from '@/lib/exam-cert'
 import { logOp } from '@/lib/audit'
 import type { SessionUser } from '@/lib/auth'
+import { checkExamSnapshot } from './results'
+import { examSnapshot } from './schemas'
 import { canAdmit } from '@/lib/exam-stats'
 import { sheetDate } from '../sheet-input'
 import { HttpError, httpErrors } from '../http'
@@ -17,6 +19,7 @@ import { certCreateSchema, personCreateSchema } from '../personnel/schemas'
 import { certificateService, personnelService } from '../personnel/service'
 
 export const admitSchema = z.object({
+  expected: examSnapshot.optional(),
   /** 新建人员时的资料（linkPersonId 存在时忽略） */
   person: personCreateSchema.optional(),
   /** 关联到人员库里已有的人 */
@@ -37,6 +40,7 @@ export async function admitExam(examId: number, input: AdmitInput, accountId: st
   return prisma.$transaction(async tx => {
     const exam = await tx.exam.findFirst({ where: { id: examId, accountId } })
     if (!exam) throw httpErrors.notFound('报名记录不存在')
+    checkExamSnapshot(exam, input.expected)
     if (exam.certLinked || exam.personId) throw httpErrors.conflict('该人员已在人员库中，无需重复准入')
     if (!canAdmit(exam)) throw httpErrors.badRequest('只有「已通过」或「已取证」的人员才能准入人员库')
 
@@ -46,9 +50,10 @@ export async function admitExam(examId: number, input: AdmitInput, accountId: st
 
     if (input.linkPersonId) {
       const p = await tx.person.findFirst({
-        where: { id: input.linkPersonId, accountId, deletedAt: null }, select: { id: true, name: true },
+        where: { id: input.linkPersonId, accountId, deletedAt: null }, select: { id: true, name: true, idCard: true },
       })
       if (!p) throw httpErrors.notFound('要关联的人员不存在')
+      checkExamIdentity(exam.idCard, p.idCard)
       personId = p.id
       personName = p.name
     } else {
@@ -71,7 +76,7 @@ export async function admitExam(examId: number, input: AdmitInput, accountId: st
 
     let certId: number | null = null
     if (hasCertData(input.cert)) {
-      await checkNewCertificate(tx, personId, input.cert.certNo)
+      await checkNewCertificate(tx, personId, input.cert.certNo, input.cert.certType)
       const cert = await certificateService.create(personId, input.cert, accountId, session, tx)
       certId = cert.id
     }

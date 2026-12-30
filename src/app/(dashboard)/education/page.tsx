@@ -19,10 +19,11 @@ import { TableRowSkeleton } from '@/components/Skeleton'
 import { Spinner } from '@/components/Spinner'
 import { todayYMD } from '@/lib/change-log-stats'
 import {
-  buildEducationExportRows, buildEducationSummaryRows, computeEducationStats, educationView, eduYearOptions,
+  annualEducationStats, buildEducationExportRows, buildEducationSummaryRows, computeEducationStats, educationView, eduYearOptions,
   EMPTY_EDU_FILTER, filterEducationRows, groupEducationRows, hasEduFilter,
   type EduFilter, type EduRow, type EduStats,
 } from '@/lib/education'
+import './education.css'
 
 // 数据量超过这个行数且没有筛选时，默认把各建制收起
 const AUTO_COLLAPSE_ROWS = 200
@@ -55,7 +56,7 @@ function RegisterModal({ target, year, onClose, onDone }: {
   target: RegisterTarget; year: number; onClose: () => void; onDone: () => void
 }) {
   const first = target.rows[0]
-  const [attended, setAttended] = useState(true)
+  const [attended, setAttended] = useState(target.batch || first.attended || !first.updatedAt)
   const [date, setDate] = useState(() => (!target.batch && first.attendedDate) || todayYMD())
   const [note, setNote] = useState(() => (!target.batch && first.note) || '')
   const [saving, setSaving] = useState(false)
@@ -72,6 +73,7 @@ function RegisterModal({ target, year, onClose, onDone }: {
         body: JSON.stringify({
           year,
           certIds: target.rows.map(r => r.certId),
+          expected: target.rows.map(({ certId, expiryDate, updatedAt }) => ({ certId, expiryDate, updatedAt })),
           attended,
           attendedDate: attended ? date || null : null,
           // 批量登记时备注留空 = 不改原备注
@@ -81,13 +83,15 @@ function RegisterModal({ target, year, onClose, onDone }: {
       toast(`已登记 ${target.rows.length} 本：${attended ? '已参加' : '未参加'}`, 'success')
       onDone()
       onClose()
-    } catch { setSaveError('登记未能保存，请检查连接后重试。') }
+    } catch (err) {
+      setSaveError(err instanceof Error && err.message !== 'network error' ? err.message : '请刷新后核对登记结果。')
+    }
     setSaving(false)
   }
 
   const names = Array.from(new Set(target.rows.map(r => r.name)))
   return (
-    <Modal onClose={onClose} title={target.batch ? `批量登记继续教育 · ${target.rows.length} 本` : `登记继续教育 · ${first.name}`} size="sm">
+    <Modal onClose={() => { if (!saving) onClose() }} title={target.batch ? `批量登记继续教育 · ${target.rows.length} 本` : `登记继续教育 · ${first.name}`} size="sm">
       <form onSubmit={submit} className="p-6 space-y-4">
         <p className="text-xs text-slate-500 leading-relaxed -mt-1">
           {target.batch
@@ -122,7 +126,7 @@ function RegisterModal({ target, year, onClose, onDone }: {
 
         {saveError && <p role="alert" className="form-error">{saveError}</p>}
         <div className="flex gap-3 pt-1">
-          <button type="button" onClick={onClose} className="btn-secondary flex-1">取消</button>
+          <button type="button" onClick={onClose} disabled={saving} className="btn-secondary flex-1">取消</button>
           <button type="submit" disabled={saving} className="btn-primary flex-1">{saving && <Spinner size={15} />}{saving ? '保存中…' : '确认登记'}</button>
         </div>
       </form>
@@ -159,7 +163,7 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
 
   useEffect(() => {
     fetch('/api/auth/me').then(r => (r.ok ? r.json() : null))
-      .then(me => setCanEdit(!!me && me.role !== 'viewer'))
+      .then(me => setCanEdit(me?.role === 'editor' || me?.role === 'super_admin'))
       .catch(() => setCanEdit(false))
   }, [])
 
@@ -167,7 +171,8 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
   const loadError = failedYear === year
   const allRows = useMemo(() => (data && data.year === year ? data.rows : []), [data, year])
   const rows = useMemo(() => filterEducationRows(allRows, filter), [allRows, filter])
-  const stats = useMemo(() => computeEducationStats(rows), [rows])
+  const stats = useMemo(() => annualEducationStats(allRows), [allRows])
+  const listedPeople = useMemo(() => new Set(rows.map(row => row.personId)).size, [rows])
   const groups = useMemo(() => groupEducationRows(rows), [rows])
   const certTypes = useMemo(
     () => computeEducationStats(allRows).byType.map(t => t.type).filter(t => t !== '未分类'),
@@ -215,11 +220,16 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
     setReloadKey(k => k + 1)
   }
 
+  function showDue() {
+    updateFilter({ ...EMPTY_EDU_FILTER, status: 'due' })
+    setAllGroups(true)
+  }
+
   const cols = canEdit ? 13 : 11
 
   return (
-    <div>
-      <div className="page-header">
+    <div className="education-page">
+      <div className="page-header education-header">
         <div className="page-header-bar" />
         <div className="flex-1">
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">继续教育</h1>
@@ -233,7 +243,7 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
               <button key={y} type="button" aria-pressed={year === y} onClick={() => changeYear(y)}>{y} 年度</button>
             ))}
           </div>
-          <LedgerExcel kind="education" rows={[]} canWrite={canEdit} year={year} exportData={() => exportExcel(rows, stats, year, filtered)} onChanged={() => setReloadKey(k => k + 1)} />
+          <LedgerExcel kind="education" rows={[]} canWrite={canEdit} year={year} exportData={() => exportExcel(rows, annualEducationStats(rows), year, filtered)} onChanged={onRegistered} />
 
         </div>
       </div>
@@ -242,7 +252,7 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
       <div className="card-elevated education-summary mb-5 overflow-hidden" aria-busy={loading}>
         <div className="grid grid-cols-2 md:grid-cols-4">
           <div className="p-5">
-            <div className="text-[11px] font-bold text-slate-400 tracking-widest mb-2">应参加{filtered ? '（已筛选）' : ''}</div>
+            <div className="text-[11px] font-bold text-slate-400 tracking-widest mb-2">{year} 年应参加</div>
             <div className="text-3xl font-extrabold text-slate-900 tabular-nums leading-none">{loading || loadError ? '—' : stats.certs}<span className="text-sm font-semibold text-slate-400 ml-1">本</span></div>
             <div className="text-[11px] text-slate-400 mt-2">涉及 {loading || loadError ? '—' : stats.people} 人</div>
           </div>
@@ -254,21 +264,25 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
           <div className="p-5">
             <div className="text-[11px] font-bold text-slate-400 tracking-widest mb-2">未参加</div>
             <div className="text-3xl font-semibold text-slate-900 tabular-nums leading-none">{loading || loadError ? '—' : stats.pending}</div>
-            <div className="text-[11px] text-slate-400 mt-2">需安排参加</div>
+            <button type="button" data-education-due disabled={loading || loadError || !stats.pending}
+              onClick={showDue}>查看全年待办 →</button>
           </div>
           <div className="p-5">
-            <div className="text-[11px] font-bold text-slate-400 tracking-widest mb-2">完成率</div>
-            <div className="text-3xl font-extrabold text-navy-700 tabular-nums leading-none">
-              {loading || loadError ? '—' : stats.attendedPct.toFixed(1)}<span className="text-xl">%</span>
+            <div className="text-[11px] font-bold text-slate-400 tracking-widest mb-2">年度完成率</div>
+            <div className="text-3xl font-extrabold tabular-nums leading-none" data-education-rate>
+              {loading || loadError || !stats.certs ? '—' : stats.attendedPct.toFixed(1) + '%'}
             </div>
-            <div className="mt-3 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true">
-              <div className="h-full rounded-full bg-navy-600" style={{ width: `${loading ? 0 : stats.attendedPct}%` }} />
+            <div className="education-meter" aria-hidden="true">
+              <span style={{ width: `${loading ? 0 : stats.attendedPct}%` }} />
             </div>
           </div>
         </div>
+        {!loading && !loadError && allRows.length > stats.certs && (
+          <p className="text-xs text-slate-500 px-4 pb-2">另有 {allRows.length - stats.certs} 本证件的有效期已变更，保留登记记录，年度统计不计入。</p>
+        )}
         {!loading && stats.byType.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-5 py-3 border-t border-slate-100 bg-slate-50/50 text-xs">
-            <span className="text-slate-400">按证件类别（已参加 / 应参加）：</span>
+          <div className="education-types flex flex-wrap items-center gap-x-5 gap-y-1.5 px-5 py-3 border-t border-slate-100 bg-slate-50/50 text-xs">
+            <span className="text-slate-400">全年已参加 / 应参加</span>
             {stats.byType.map(t => (
               <span key={t.type} className="text-slate-600">
                 <span className="font-semibold text-slate-800">{t.type}</span>
@@ -320,7 +334,7 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
 
       {/* 名单 */}
       <div className="card-elevated overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-[var(--line)] min-h-[52px]">
+        <div className="education-list-tools flex flex-wrap items-center gap-3 px-4 py-3 border-b border-[var(--line)] min-h-[52px]">
           {selectedRows.length > 0 ? (
             <>
               <span className="text-xs font-semibold text-navy-800">已选 {selectedRows.length} 本</span>
@@ -332,7 +346,8 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
             </>
           ) : (
             <span className="text-xs text-slate-400">
-              {loading ? '加载中…' : `${groups.length} 个建制 · ${stats.people} 人 · ${stats.certs} 本 · 已展开 ${openCount} 个`}
+              {loading ? '加载中…' : `${groups.length} 个建制 · ${listedPeople} 人 · ${rows.length} 本 · 已展开 ${openCount} 个`}
+              {filtered && !loading && <span className="ml-2">筛选仅影响清单和导出</span>}
               {canEdit && !loading && rows.length > 0 && <span className="ml-2 text-slate-300">勾选多行可批量登记</span>}
             </span>
           )}

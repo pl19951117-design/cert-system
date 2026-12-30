@@ -19,7 +19,7 @@ import type {
   PersonUpdateInput,
 } from './schemas'
 
-const PERSON_AUDIT_FIELDS = ['name', 'orgName', 'manager', 'idCard', 'birthYear', 'education', 'engineer', 'socialSecurity', 'sortOrder']
+const PERSON_AUDIT_FIELDS = ['name', 'orgName', 'manager', 'idCard', 'birthYear', 'education', 'engineer', 'socialSecurity', 'employmentStatus', 'sortOrder']
 const CERT_AUDIT_FIELDS   = ['certType', 'certNo', 'issueDate', 'expiryDate', 'issuer']
 
 const changedBy = (s: SessionUser) => s.displayName || s.username
@@ -51,8 +51,28 @@ async function findCertScoped(personId: number, certId: number, accountId: strin
 // ===== Person 操作 =====
 
 export const personnelService = {
-  get(personId: number, accountId: string) {
-    return findPersonScoped(personId, accountId)
+  async get(personId: number, accountId: string) {
+    const person = await prisma.person.findFirst({
+      where: { id: personId, accountId, deletedAt: null },
+      include: {
+        certificates: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' } },
+        exams: {
+          where: { accountId },
+          select: { id: true, certType: true, regDate: true, isPassed: true, certNo: true },
+          orderBy: { id: 'desc' },
+        },
+      },
+    })
+    if (!person) throw httpErrors.notFound('人员不存在')
+    const educations = await prisma.certEducation.findMany({
+      where: { accountId, certificate: { personId, deletedAt: null, person: { accountId, deletedAt: null } } },
+      select: {
+        id: true, year: true, attended: true, attendedDate: true, note: true,
+        certificate: { select: { certType: true, certNo: true } },
+      },
+      orderBy: [{ year: 'desc' }, { id: 'desc' }],
+    })
+    return { ...person, educations }
   },
 
   async create(input: PersonCreateInput, accountId: string, session: SessionUser, transaction?: Prisma.TransactionClient) {
@@ -85,6 +105,7 @@ export const personnelService = {
           birthYear: input.birthYear ?? null,
           education: input.education ?? null,
           engineer: input.engineer ?? null,
+          employmentStatus: input.employmentStatus,
           socialSecurity: input.socialSecurity ?? null,
           sortOrder: newSortOrder,
         },
@@ -111,7 +132,7 @@ export const personnelService = {
   async update(personId: number, input: PersonUpdateInput, accountId: string, session: SessionUser) {
     const before = await findPersonScoped(personId, accountId)
     const updated = await prisma.person.update({
-      where: { id: personId },
+      where: { id: personId, accountId, deletedAt: null },
       data: {
         name:           input.name,
         orgName:        input.orgName ?? null,
@@ -120,6 +141,7 @@ export const personnelService = {
         birthYear:      input.birthYear ?? null,
         education:      input.education ?? null,
         engineer:       input.engineer ?? null,
+        employmentStatus: input.employmentStatus,
         socialSecurity: input.socialSecurity ?? null,
         sortOrder:      input.sortOrder ?? null,
       },

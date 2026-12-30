@@ -1,6 +1,7 @@
 'use client'
 
 import { useId, useState } from 'react'
+import { EmploymentField, useDuplicateCheck } from './IdentityFields'
 import { Modal } from '@/components/Modal'
 import { Spinner } from '@/components/Spinner'
 import { personnelApi } from '@/lib/personnel/api'
@@ -18,6 +19,7 @@ export type EditPersonModalProps = {
 export function EditPersonModal({ person, onClose, onSaved, options }: EditPersonModalProps) {
   const [form, setForm] = useState<Record<string, string>>(() => ({
     name: person.name,
+    employmentStatus: person.employmentStatus || '在职',
     orgName: person.orgName || '',
     manager: person.manager || '',
     idCard: person.idCard || '',
@@ -38,6 +40,7 @@ export function EditPersonModal({ person, onClose, onSaved, options }: EditPerso
       issuer: c.issuer || '',
     }))
   )
+  const duplicates = useDuplicateCheck()
   const [saving, setSaving] = useState(false)
   const baseId = useId()
 
@@ -45,20 +48,24 @@ export function EditPersonModal({ person, onClose, onSaved, options }: EditPerso
     e.preventDefault()
     setSaving(true)
     try {
+      const changed = certs.filter((c, i) =>
+        CERT_FIELDS_ADD.some(field => (person.certificates[i][field.key as keyof Person['certificates'][number]] ?? '') !== c[field.key]))
+      if (!await duplicates.check({
+        personId: person.id, idCard: form.idCard,
+        certificates: certs.map(c => ({ id: Number(c.id), certNo: c.certNo })),
+      })) return
       await personnelApi.update(person.id, form)
-      for (const c of certs) {
-        if (c.id) await personnelApi.updateCert(person.id, c.id, c)
-      }
+      for (const c of changed) await personnelApi.updateCert(person.id, c.id, c)
       onSaved()
       onClose()
     } catch {
       // apiFetch 已弹错误 toast；保持模态开启让用户修正
-    }
-    setSaving(false)
+    } finally { setSaving(false) }
   }
 
   return (
     <Modal onClose={onClose} title="编辑人员信息" size="lg">
+      {duplicates.dialog}
       <form onSubmit={submit} className="p-6">
         <div className="section-label !mb-3">
           <div className="section-label-bar" />
@@ -98,6 +105,7 @@ export function EditPersonModal({ person, onClose, onSaved, options }: EditPerso
               </div>
             )
           })}
+          <EmploymentField value={form.employmentStatus} onChange={employmentStatus => setForm(p => ({ ...p, employmentStatus }))} />
         </div>
 
         {certs.length > 0 && (

@@ -10,6 +10,8 @@ delete process.env.CERT_LAYOUT_SESSION
 const pages = [
   { path: '/', action: '生成数据报告', sample: '陈思远', table: '.duty-table' },
   { path: '/alerts', action: '导出数据', sample: '陈思远', table: '.duty-table' },
+  { path: '/exams', action: '+ 添加报名', sample: '赵亦宁' },
+  { path: '/education', action: '查看全年待办 →', sample: '顾昭然' },
   { path: '/personnel', action: '添加人员', sample: '陈思远' },
   { path: '/safety-inspections', params: '?year=2026', action: '新增检查记录', sample: '桥梁工程' },
   { path: '/legal-cases', params: '?year=2026&category=应诉', action: '新增案件', sample: '苏建' },
@@ -92,6 +94,67 @@ async function inspect(page, interact) {
       result.search = true
       return result
     }
+    const dialog = () => document.querySelector('[role="dialog"]')
+    const click = async selector => {
+      await until(() => document.querySelector(selector) && !document.querySelector(selector).disabled, 'missing ' + selector)
+      document.querySelector(selector).click()
+    }
+    const closeDialog = async selector => {
+      await until(() => dialog()?.querySelector(selector), 'dialog missing ' + selector)
+      if (dialog().scrollWidth > dialog().clientWidth + 2) issues.push('overflow in ' + selector)
+      await click('[role="dialog"] [aria-label="关闭"]')
+      await until(() => !dialog(), 'could not close ' + selector)
+    }
+    const select = async (selector, value) => {
+      await until(() => dialog()?.querySelector(selector), 'missing ' + selector)
+      const input = dialog().querySelector(selector)
+      input.value = value
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    if (page.path === '/personnel') {
+      await click('tbody input[data-person-select]')
+      await click('.people-selection .btn-primary')
+      await select('select', '退休')
+      await click('[role="dialog"] .btn-primary')
+      await until(() => dialog()?.textContent.includes('确认修改') && dialog()?.querySelector('li strong')?.textContent === '退休',
+        'person batch preview missing')
+      await closeDialog('li strong')
+      result.batchPreview = true
+    }
+    if (page.path === '/exams') {
+      await click('[data-exam-progress]')
+      await closeDialog('.exam-stages')
+      await click('[data-exam-stats]')
+      await click('[aria-label="统计维度"] button:last-child')
+      await until(() => dialog()?.querySelector('th')?.textContent === '负责人', 'exam dimension not changed')
+      await closeDialog('[aria-label="考试通过率明细"]')
+      await click('[data-exam-results]')
+      await select('[aria-label="待考报名名单"] tbody select', '已通过')
+      await click('.exam-action-row .btn-primary')
+      await closeDialog('[aria-label="成绩确认清单"]')
+      result.gradePreview = true
+    }
+    if (page.path === '/education') {
+      if (main().querySelector('[data-education-rate]')?.textContent !== '0.0%') issues.push('wrong completion rate')
+      button.click()
+      await until(() => new URLSearchParams(location.search).get('task') === 'pending' &&
+        table()?.textContent.includes('顾昭然'), 'annual education list missing')
+      result.annual = true
+      return result
+    }
+    if (page.path === '/safety-inspections') {
+      await click('[data-project-history]')
+      await closeDialog('.inspection-history [data-inspection]')
+      result.history = true
+    }
+    if (page.path === '/legal-cases') {
+      await click('[data-case-calendar]')
+      await closeDialog('.case-calendar')
+      await click('[data-case-money]')
+      await until(() => dialog()?.querySelector('.case-money tbody td')?.textContent === '1', 'expected one case after filter')
+      await closeDialog('.case-money')
+      result.hearingCalendar = true
+    }
     if (page.params) {
       if (document.querySelector('.business-filters select')?.value !== '2026') issues.push('year not selected')
       if (page.path === '/legal-cases' && !document.querySelector('.business-categories [aria-pressed=true]')?.textContent.includes('应诉'))
@@ -100,8 +163,7 @@ async function inspect(page, interact) {
     }
     button.click()
     await until(() => document.querySelector('[role="dialog"]'), 'primary action did not open a dialog')
-    const dialog = document.querySelector('[role="dialog"]')
-    if (dialog.scrollWidth > dialog.clientWidth + 2) issues.push('dialog horizontal overflow')
+    if (dialog().scrollWidth > dialog().clientWidth + 2) issues.push('dialog horizontal overflow')
     result.dialogOpened = true
   }
   return result
@@ -162,6 +224,8 @@ async function inspectTasks() {
     return !dialog() && location.pathname === '/safety-inspections' && new URLSearchParams(location.search).get('task') === 'reply' &&
       rows.length === 1 && rows[0].textContent.includes('Imported safety')
   }, 'expected only the inspection awaiting a reply')
+  await until(() => document.querySelector('[data-inspection="回复超期"]') &&
+    document.querySelector('[data-inspection-archive]:enabled'), 'deadline classification or archive missing')
   // Exercise actual navigation, including two task filters on the same legal ledger.
   for (const [key, sample, count] of [
     ['hearing', '临期开庭测试', summary.hearings],
@@ -191,7 +255,18 @@ async function inspectTasks() {
         !button('tbody button', '确认'), 'changing filters retained a pending delete')
     }
   }
-  return { visited: Object.keys(expected).length, links: Object.keys(expected).length, width: innerWidth, height: innerHeight, scale: devicePixelRatio, replyRows: 1 }
+  const person = () => [...document.querySelectorAll('.duty-table tbody tr')].find(row => row.textContent.includes('陈思远'))
+  await until(() => person()?.querySelector('.queue-follow') &&
+    document.querySelector('.alert-heading > button'), 'alert actions missing')
+  person().querySelector('.queue-follow').click()
+  await until(() => dialog()?.querySelector('.follow-options'), 'follow-up form missing')
+  const progress = [...dialog().querySelectorAll('.follow-options button')].find(b => b.textContent === '正在办理')
+  progress.click()
+  await until(() => progress.getAttribute('aria-pressed') === 'true' &&
+    !dialog().querySelector('input[type="datetime-local"]').value, 'unexpected default notification time')
+  dialog().querySelector('button[type="submit"]').click()
+  await until(() => !dialog() && person()?.querySelector('[data-progress="正在办理"]'), 'follow-up did not persist')
+  return { followUp: true, visited: Object.keys(expected).length, links: Object.keys(expected).length, width: innerWidth, height: innerHeight, scale: devicePixelRatio, replyRows: 1 }
 }
 
 async function checkWorkspace() {
@@ -206,6 +281,9 @@ async function checkWorkspace() {
   await win.loadURL(origin + '/login')
   contents.session.setPermissionCheckHandler(() => false)
   contents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+  contents.on('console-message', (_event, details) => {
+    if (details?.level === 'error') console.error('RENDERER_ERROR ' + details.message?.slice(0, 160))
+  })
   contents.debugger.attach('1.3')
   for (const page of pages) {
     for (const [i, viewport] of windows.entries()) {

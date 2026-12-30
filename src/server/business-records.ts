@@ -12,17 +12,17 @@ const amount = z.unknown().default(null).transform((value, ctx) => {
     return z.NEVER
   }
 })
-const date = isoDateNullable.refine(value => !value || (
+export const businessDate = isoDateNullable.refine(value => !value || (
   !Number.isNaN(Date.parse(value)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
 ), '请输入有效日期')
 const base = { orgName: trimmedNullable, manager: trimmedNullable, amount }
 export const safetySchema = z.object({ ...base,
   projectName: z.string().trim().min(1, '请填写项目名称').max(200),
-  inspectionDate: date,
+  inspectionDate: businessDate, replyDeadline: businessDate.optional(),
 })
 export const legalSchema = z.object({ ...base,
   caseNo: z.string().trim().min(1, '请填写案件编号').max(200),
-  party: trimmedNullable, businessCategory: trimmedNullable, caseType: trimmedNullable, hearingDate: date, result: trimmedNullable,
+  party: trimmedNullable, businessCategory: trimmedNullable, caseType: trimmedNullable, hearingDate: businessDate, result: trimmedNullable,
 })
 export function validateChoices(kind: BusinessKind, data: Record<string, unknown>, previous: Record<string, unknown> = {}) {
   if (kind === 'safety-inspections') return
@@ -34,18 +34,22 @@ export function validateChoices(kind: BusinessKind, data: Record<string, unknown
 }
 export const reportSelect = { id: true, fileName: true, fileSize: true, category: true } as const
 
+const legalDetails = {
+  files: { select: reportSelect, orderBy: { id: 'asc' } },
+  events: { select: { id: true, date: true, kind: true, note: true }, orderBy: { id: 'asc' } },
+} as const
 // Fixed route factories keep authentication and account isolation identical for both ledgers.
 export function recordRoutes(kind: BusinessKind) {
   const safety = kind === 'safety-inspections'
   return {
     GET: route({}, async ({ accountId }) => ok(safety
       ? await prisma.safetyInspection.findMany({ where: { accountId }, include: { reports: { select: reportSelect } }, orderBy: { id: 'desc' } })
-      : await prisma.legalCase.findMany({ where: { accountId }, orderBy: { id: 'desc' } }))),
+      : await prisma.legalCase.findMany({ where: { accountId }, include: legalDetails, orderBy: { id: 'desc' } }))),
     POST: route({ roles: WRITER_ROLES }, async ({ req, accountId }) => {
       const data = safety ? await parseJsonBody(req, safetySchema) : await parseJsonBody(req, legalSchema)
       validateChoices(kind, data)
       if (safety) return created(await prisma.safetyInspection.create({ data: { accountId, ...safetySchema.parse(data) }, include: { reports: { select: reportSelect } } }))
-      return created(await prisma.legalCase.create({ data: { accountId, ...legalSchema.parse(data) } }))
+      return created(await prisma.legalCase.create({ data: { accountId, ...legalSchema.parse(data) }, include: legalDetails }))
     }),
   }
 }
@@ -60,9 +64,9 @@ export function recordItemRoutes(kind: BusinessKind) {
       // 只比较允许编辑的原始列，金额保留数据库中的元值。旧客户端仍可提交无快照请求。
       if (safety) {
         const { previous, ...data } = await parseJsonBody(req, safetySchema.extend({ previous: original }))
-        const { projectName, orgName, manager, inspectionDate, amount } = previous ?? {}
+        const { projectName, orgName, manager, inspectionDate, replyDeadline, amount } = previous ?? {}
         const result = await prisma.safetyInspection.updateMany({
-          where: { id, accountId, projectName: projectName ?? undefined, orgName, manager, inspectionDate, amount }, data,
+          where: { id, accountId, projectName: projectName ?? undefined, orgName, manager, inspectionDate, replyDeadline, amount }, data,
         })
         if (!result.count) throw conflict()
         return ok(await prisma.safetyInspection.findFirst({ where: { id, accountId }, include: { reports: { select: reportSelect } } }))
@@ -76,7 +80,7 @@ export function recordItemRoutes(kind: BusinessKind) {
         where: { id, accountId, caseNo: caseNo ?? undefined, orgName, manager, party, businessCategory, caseType, amount, hearingDate, result }, data,
       })
       if (!updated.count) throw conflict()
-      return ok(await prisma.legalCase.findFirst({ where: { id, accountId } }))
+      return ok(await prisma.legalCase.findFirst({ where: { id, accountId }, include: legalDetails }))
     }),
     DELETE: route<{ id: string }>({ roles: WRITER_ROLES }, async ({ params, accountId }) => {
       const id = parseId(params.id)

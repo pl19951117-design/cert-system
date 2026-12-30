@@ -119,6 +119,8 @@ export function WorkProvider({ userId, account, initial, children }: {
                 {summary.expired > 0 && <Link href="/alerts?status=expired" onClick={close}>已过期 {summary.expired} 本</Link>}
                 {summary.urgent > 0 && <Link href="/alerts?status=urgent" onClick={close}>30 天内到期 {summary.urgent} 本</Link>}
                 {summary.warning > 0 && <Link href="/alerts?status=warning" onClick={close}>31–90 天到期 {summary.warning} 本</Link>}
+                {summary.reminderDays !== 30 && summary.reminderCount > 0 && <Link href="/alerts?status=reminder" onClick={close}>{summary.reminderDays} 天内到期 {summary.reminderCount} 本</Link>}
+                {summary.overdueReplies > 0 && <Link href={`/safety-inspections?task=overdue-reply&today=${summary.today}`} onClick={close}>整改超期 {summary.overdueReplies} 条</Link>}
                 {summary.overdueTransfers > 0 && <Link href={`/transfers?task=overdue&today=${summary.today}`} onClick={close}>转入转出超期 {summary.overdueTransfers} 条</Link>}
               </div>
             )}
@@ -153,7 +155,8 @@ function WorkList({ onChoose }: {onChoose?: () => void}) {
     { key: 'alerts', icon: ShieldAlert, text: '到期预警', count: alertsTotal(s), unit: '本', href: '/alerts',
       note: s.expired ? `过期 ${s.expired}` : '', late: s.expired > 0 },
     { key: 'hearing', icon: CalendarClock, text: '7 天内开庭', count: s.hearings, unit: '件', href: '/legal-cases?task=hearing&today=' + s.today },
-    { key: 'reply', icon: ClipboardCheck, text: '整改待回复', count: s.rectifications, unit: '条', href: '/safety-inspections?task=reply' },
+    { key: 'reply', icon: ClipboardCheck, text: '整改待回复', count: s.rectifications, unit: '条', href: '/safety-inspections?task=reply',
+      note: s.overdueReplies ? `超期 ${s.overdueReplies}` : '', late: s.overdueReplies > 0 },
     { key: 'open', icon: Scale, text: '未结案', count: s.openCases, unit: '件', href: '/legal-cases?task=open' },
     { key: 'exam', icon: FileBadge, text: '考试通过待取证', count: s.passedExams, unit: '人次', href: '/exams?filter=已通过' },
     { key: 'education', icon: GraduationCap, text: `${s.educationYear} 年继续教育`, count: s.education, unit: '本', href: `/education?year=${s.educationYear}&task=pending` },

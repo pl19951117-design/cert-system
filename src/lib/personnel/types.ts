@@ -21,6 +21,7 @@ export type Person = {
   education: string | null
   /** 工程师（职称，如「中级工程师」），自由填写 */
   engineer: string | null
+  employmentStatus?: string
   socialSecurity: string | null
   sortOrder: number | null
   certificates: Cert[]
@@ -34,6 +35,7 @@ export type FilterState = {
   education: string
   engineer: string
   age: string          // '' | '30-' | '31-40' | '41-50' | '51-60' | '60+'
+  employment?: string
   social: string
   certTypes: string[]
   certStatus: string   // '' | CertStatusKey
@@ -64,4 +66,18 @@ export type DropdownOptions = {
 export type PrecomputedMaps = {
   certStatusMap: Map<number, CertStatusKey>
   ageMap: Map<number, number | null>
+}
+
+export const EMPLOYMENT_STATUSES = ['在职', '离职', '退休'] as const
+export const BATCH_FIELDS = {
+  orgName: '归属建制',
+  manager: '负责人',
+  socialSecurity: '社保情况',
+  employmentStatus: '人员状态',
+}
+export type BatchPatch = Partial<Record<keyof typeof BATCH_FIELDS, string>>
+export type BatchResult = {
+  revision: string
+  updated: number
+  changes: { id: number; name: string; before: Partial<Record<keyof BatchPatch, string | null>>; after: BatchPatch }[]
 }
