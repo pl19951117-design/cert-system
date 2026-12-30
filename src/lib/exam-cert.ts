@@ -1,6 +1,7 @@
+import { canAccess } from '@/lib/access'
 import type { Exam, Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { recordCertHistory, recordChange, logOp } from '@/lib/audit'
+import { diffFields, recordCertHistory, recordChange, logOp } from '@/lib/audit'
 import { CHANGE_TYPES } from '@/lib/change-log-stats'
 import { EXAM_STATUS } from '@/lib/exam-stats'
 import type { SessionUser } from '@/lib/auth'
@@ -54,7 +55,17 @@ export async function saveExam(
   return prisma.$transaction(async tx => {
     const previous = id ? await tx.exam.findFirst({ where: { id, accountId } }) : null
     if (id && !previous) throw httpErrors.notFound('报名记录不存在')
-    if (previous) checkExamSnapshot(previous, expected)
+    if (previous) checkExamSnapshot(previous, expected, actor.policy?.maskId)
+    if (actor.policy?.maskId && previous) input = { ...input, idCard: previous.idCard }
+    if (input.idCard?.includes('*')) throw httpErrors.badRequest('请填写原始身份证号，不能使用脱敏值')
+    const personChanged = (previous?.personId ?? null) !== input.personId || (previous?.certId ?? null) !== input.certId
+    if (personChanged && (actor.policy?.maskId || !canAccess(actor, 'personnel'))) {
+      throw httpErrors.forbidden('当前权限不允许变更人员关联')
+    }
+    if (previous) {
+      const changes = diffFields(previous, input, ['name', 'orgName', 'manager', 'isPassed', 'regDate', 'personId', 'certId', 'certType', 'certNo', 'expiryDate'])
+      if (Object.keys(changes).length) await logOp(actor, '修改考试报名', '报名#' + previous.id, { accountId, changes }, tx)
+    }
     if (previous?.certLinked) {
       checkIssuedEdit(previous, input)
       return tx.exam.update({
@@ -63,6 +74,9 @@ export async function saveExam(
       })
     }
     const { personId, certId } = input
+    if (personId && input.isPassed === EXAM_STATUS.CERTIFIED && !canAccess(actor, 'personnel', certId ? 'edit' : 'create')) {
+      throw httpErrors.forbidden('请联系有相应人员证件权限的同事办理入库')
+    }
     if (certId && !personId) throw httpErrors.badRequest('请先选择证件所属人员')
     const person = personId ? await tx.person.findFirst({
       where: { id: personId, accountId, deletedAt: null },

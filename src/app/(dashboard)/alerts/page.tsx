@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { parseISO } from 'date-fns'
@@ -23,6 +25,8 @@ type Cert = {
 type Alerts = { certs: Cert[]; reminderDays: number; today: string }
 
 export default function AlertsPage() {
+  const { can } = useAccess()
+  const edit = can('personnel', 'edit')
   const router = useRouter()
   const searchParams = useSearchParams()
   const [data, setData] = useState<Alerts | null>(null)
@@ -59,10 +63,10 @@ export default function AlertsPage() {
           <h1>到期预警</h1>
           <p>预警包含已过期和未来 90 天内到期的证件。{data && <>本账套提前 {data.reminderDays} 天提醒。</>}</p>
         </div>
-        {operator && data && <button type="button" className="btn-secondary" onClick={() => setSettings(true)}>提醒设置</button>}
+        {edit && operator && data && <button type="button" className="btn-secondary" onClick={() => setSettings(true)}>提醒设置</button>}
         <ActionMenu label="数据工具">
           <button onClick={downloadImportTemplate}>下载模板</button>
-          {operator && <button onClick={() => router.push('/personnel#personnel-import')}>导入数据（人员证件）</button>}
+          {(edit || can('personnel', 'create')) && <button onClick={() => router.push('/personnel#personnel-import')}>导入数据（人员证件）</button>}
         </ActionMenu>
       </div>
       {failed ? <p role="alert" className="form-error">预警加载失败，请刷新页面重试。</p> :
@@ -70,11 +74,11 @@ export default function AlertsPage() {
         <ExpiryQueue key={searchParams.toString()} rows={rows}
           initialFilter={queueFilter(searchParams.get('status'))}
           initialQuery={searchParams.get('q') || ''} reminderDays={data.reminderDays}
-          onFollow={setSelected} exportRows={(entries, grouped) =>
+          onFollow={setSelected} exportRows={!can('personnel', 'export') ? undefined : (entries, grouped) =>
             XLSX.writeFile(alertWorkbook(entries, grouped), `到期预警${grouped ? '_按负责人' : ''}_${data.today}.xlsx`)} />}
       {settings && data && operator && <ReminderDaysDialog days={data.reminderDays}
         onSave={days => setData(old => old && { ...old, reminderDays: days })} onClose={() => setSettings(false)} />}
-      {selected && <FollowUpDialog row={selected} operator={operator} onClose={() => setSelected(null)}
+      {selected && <FollowUpDialog row={selected} operator={edit ? operator : ''} onClose={() => setSelected(null)}
         onSave={record => setData(old => old && { ...old,
           certs: old.certs.map(cert => cert.id === selected.id ? { ...cert, followUp: record } : cert),
         })} />}

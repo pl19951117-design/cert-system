@@ -1,3 +1,4 @@
+import { mayRequest, forbidden } from '@/server/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionFromRequest, getAccountId } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
@@ -22,7 +23,8 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   const session = await getSessionFromRequest(req)
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const { id } = await params
-  const accountId = await getAccountId(req)
+  if (!mayRequest(req, session)) return forbidden()
+  const accountId = await getAccountId(req, session)
   if (!await personInAccount(Number(id), accountId)) return NextResponse.json({ error: '人员不存在' }, { status: 404 })
   const attachments = await prisma.attachment.findMany({
     where: { personId: Number(id) },
@@ -39,7 +41,8 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   if (session.role === 'viewer') return NextResponse.json({ error: '无权限' }, { status: 403 })
 
   const { id } = await params
-  const accountId = await getAccountId(req)
+  if (!mayRequest(req, session)) return forbidden()
+  const accountId = await getAccountId(req, session)
   if (!await personInAccount(Number(id), accountId)) return NextResponse.json({ error: '人员不存在' }, { status: 404 })
   if (Number(req.headers.get('content-length')) > MAX_SIZE + 65536)
     return NextResponse.json({ error: '文件过大（上限 20MB）' }, { status: 400 })

@@ -64,7 +64,7 @@ export function ExpiryQueue({ rows, overview, initialFilter = 'alert', initialQu
             {isFiltered ? '查看筛选结果' : '全部预警'} <ArrowUpRight size={16} aria-hidden />
           </Link>
         ) : (
-          <div className="queue-exports">
+          exportRows && <div className="queue-exports">
             <button className="btn-secondary" disabled={!filtered.length} onClick={() => exportRows?.(filtered, true)}>按负责人分表</button>
             <button className="btn-primary" disabled={!filtered.length} onClick={() => exportRows?.(filtered, false)}>导出数据</button>
           </div>

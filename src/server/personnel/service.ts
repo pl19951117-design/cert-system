@@ -4,12 +4,14 @@
 //   所有方法签名都带 accountId 参数。所有 prisma 查询都把 accountId 加入 WHERE。
 //   这是防止跨账套 IDOR 的唯一保险，service 层做了 → route 层不可能漏。
 
-import type { Prisma } from '@prisma/client'
+import type { Prisma, Person, Certificate } from '@prisma/client'
 import { extendExpiry } from '@/lib/normalize-date'
 import { prisma } from '@/lib/prisma'
 import { diffFields, logOp, recordCertHistory, recordChange, recordChanges } from '@/lib/audit'
 import { CHANGE_TYPES } from '@/lib/change-log-stats'
 import type { SessionUser } from '@/lib/auth'
+import { maskIdCard } from '@/lib/access'
+import { checkCertificate, checkPerson } from './snapshots'
 import { httpErrors } from '../http'
 import { computeInsertIndex, planSortOrder } from './ordering'
 import type {
@@ -37,8 +39,8 @@ async function findPersonScoped(personId: number, accountId: string, db: Prisma.
 }
 
 /** 取证件 — 同步校验「证件 ∈ 人员 ∈ 账套」三层归属 */
-async function findCertScoped(personId: number, certId: number, accountId: string) {
-  const cert = await prisma.certificate.findFirst({
+async function findCertScoped(personId: number, certId: number, accountId: string, tx: Prisma.TransactionClient) {
+  const cert = await tx.certificate.findFirst({
     where: {
       id: certId, personId, deletedAt: null,
       person: { accountId, deletedAt: null },
@@ -51,12 +53,12 @@ async function findCertScoped(personId: number, certId: number, accountId: strin
 // ===== Person 操作 =====
 
 export const personnelService = {
-  async get(personId: number, accountId: string) {
+  async get(personId: number, accountId: string, allowExams = true) {
     const person = await prisma.person.findFirst({
       where: { id: personId, accountId, deletedAt: null },
       include: {
         certificates: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' } },
-        exams: {
+        exams: allowExams && {
           where: { accountId },
           select: { id: true, certType: true, regDate: true, isPassed: true, certNo: true },
           orderBy: { id: 'desc' },
@@ -64,6 +66,7 @@ export const personnelService = {
       },
     })
     if (!person) throw httpErrors.notFound('人员不存在')
+    if (!allowExams) return { ...person, exams: [], educations: [] }
     const educations = await prisma.certEducation.findMany({
       where: { accountId, certificate: { personId, deletedAt: null, person: { accountId, deletedAt: null } } },
       select: {
@@ -75,7 +78,9 @@ export const personnelService = {
     return { ...person, educations }
   },
 
-  async create(input: PersonCreateInput, accountId: string, session: SessionUser, transaction?: Prisma.TransactionClient) {
+  async create(input: PersonCreateInput, accountId: string, session: SessionUser, transaction?: Prisma.TransactionClient): Promise<Person> {
+    if (!transaction) return prisma.$transaction(tx => personnelService.create(input, accountId, session, tx))
+    if (input.idCard?.includes('*')) throw httpErrors.badRequest('请填写真实身份证号，不能录入脱敏值')
     async function insert(tx: Prisma.TransactionClient) {
       // 取当前展示顺序（与列表 API 完全一致：sortOrder 升序、null 垫底，再按 createdAt）
       const ordered = await tx.person.findMany({
@@ -111,12 +116,12 @@ export const personnelService = {
         },
       })
     }
-    const person = transaction ? await insert(transaction) : await prisma.$transaction(insert)
+    const person = await insert(transaction)
 
     await logOp(session, '新增人员', `${person.name}(#${person.id})`, {
       after: {
         name: person.name, orgName: person.orgName, manager: person.manager,
-        idCard: person.idCard, education: person.education, socialSecurity: person.socialSecurity,
+        idCard: person.idCard && maskIdCard(person.idCard), education: person.education, socialSecurity: person.socialSecurity,
       },
     }, transaction)
     await recordChange({
@@ -130,58 +135,76 @@ export const personnelService = {
   },
 
   async update(personId: number, input: PersonUpdateInput, accountId: string, session: SessionUser) {
-    const before = await findPersonScoped(personId, accountId)
-    const updated = await prisma.person.update({
-      where: { id: personId, accountId, deletedAt: null },
-      data: {
-        name:           input.name,
-        orgName:        input.orgName ?? null,
-        manager:        input.manager ?? null,
-        idCard:         input.idCard ?? null,
-        birthYear:      input.birthYear ?? null,
-        education:      input.education ?? null,
-        engineer:       input.engineer ?? null,
-        employmentStatus: input.employmentStatus,
-        socialSecurity: input.socialSecurity ?? null,
-        sortOrder:      input.sortOrder ?? null,
-      },
+    return prisma.$transaction(async tx => {
+      const before = await findPersonScoped(personId, accountId, tx)
+      const masked = !!session.policy?.maskId
+      checkPerson(before, input.expected, masked)
+      if (masked && input.idCard !== undefined && input.idCard !== (before.idCard && maskIdCard(before.idCard))) {
+        throw httpErrors.forbidden('当前账号不可修改身份证号')
+      }
+      if (!masked && input.idCard?.includes('*')) throw httpErrors.badRequest('请填写真实身份证号，不能录入脱敏值')
+      const updated = await tx.person.update({
+        where: { id: personId, accountId, deletedAt: null },
+        data: {
+          name:           input.name,
+          orgName:        input.orgName ?? null,
+          manager:        input.manager ?? null,
+          idCard:         masked ? undefined : input.idCard ?? null,
+          birthYear:      input.birthYear ?? null,
+          education:      input.education ?? null,
+          engineer:       input.engineer ?? null,
+          employmentStatus: input.employmentStatus,
+          socialSecurity: input.socialSecurity ?? null,
+          sortOrder:      input.sortOrder ?? null,
+        },
+      })
+      const changes = diffFields(before as Record<string, unknown>, updated as Record<string, unknown>, PERSON_AUDIT_FIELDS)
+      if (changes.idCard) changes.idCard = {
+        from: before.idCard && maskIdCard(before.idCard), to: updated.idCard && maskIdCard(updated.idCard),
+      }
+      if (Object.keys(changes).length > 0) {
+        await logOp(session, '修改人员', `${updated.name}(#${updated.id})`, { accountId, changes }, tx)
+      }
+      for (const cert of input.certChanges ?? []) {
+        await certificateService.update(personId, cert.expected.id, cert, accountId, session, tx)
+      }
+      return updated
     })
-    const changes = diffFields(before as Record<string, unknown>, updated as Record<string, unknown>, PERSON_AUDIT_FIELDS)
-    if (Object.keys(changes).length > 0) {
-      await logOp(session, '修改人员', `${updated.name}(#${updated.id})`, { changes })
-    }
-    return updated
   },
 
-  async softDelete(personId: number, accountId: string, session: SessionUser) {
-    const person = await findPersonScoped(personId, accountId)
-    await prisma.person.update({ where: { id: personId }, data: { deletedAt: new Date() } })
-    await logOp(session, '删除人员', `${person.name}(#${person.id})`, { softDelete: true })
+  async softDelete(personId: number, accountId: string, session: SessionUser, expected?: PersonUpdateInput['expected']) {
+    return prisma.$transaction(async tx => {
+      const person = await findPersonScoped(personId, accountId, tx)
+      checkPerson(person, expected, !!session.policy?.maskId)
+      await tx.person.update({ where: { id: personId, accountId, deletedAt: null }, data: { deletedAt: new Date() } })
+      await logOp(session, '删除人员', `${person.name}(#${person.id})`, { accountId, softDelete: true }, tx)
 
-    // 变动流水：1 行「离职」 + 每张活动证件 1 行「证件注销」（这样按类型计数才准）
-    const personSnap = {
-      orgName: person.orgName, manager: person.manager, name: person.name,
-      idCard: person.idCard, education: person.education, socialSecurity: person.socialSecurity,
-    }
-    await recordChanges([
-      { accountId, changeType: CHANGE_TYPES.PERSON_REMOVE, person: personSnap },
-      ...person.certificates.map(c => ({
-        accountId,
-        changeType: CHANGE_TYPES.CERT_REMOVE,
-        person: personSnap,
-        cert: { certType: c.certType, certNo: c.certNo, expiryDate: c.expiryDate },
-      })),
-    ])
+      // 变动流水：1 行「离职」 + 每张活动证件 1 行「证件注销」（这样按类型计数才准）
+      const personSnap = {
+        orgName: person.orgName, manager: person.manager, name: person.name,
+        idCard: person.idCard, education: person.education, socialSecurity: person.socialSecurity,
+      }
+      await recordChanges([
+        { accountId, changeType: CHANGE_TYPES.PERSON_REMOVE, person: personSnap },
+        ...person.certificates.map(c => ({
+          accountId,
+          changeType: CHANGE_TYPES.CERT_REMOVE,
+          person: personSnap,
+          cert: { certType: c.certType, certNo: c.certNo, expiryDate: c.expiryDate },
+        })),
+      ], tx)
+    })
   },
 }
 
 // ===== Cert 操作 =====
 
 export const certificateService = {
-  async create(personId: number, input: CertCreateInput, accountId: string, session: SessionUser, tx?: Prisma.TransactionClient) {
+  async create(personId: number, input: CertCreateInput, accountId: string, session: SessionUser, tx?: Prisma.TransactionClient): Promise<Certificate> {
+    if (!tx) return prisma.$transaction(db => certificateService.create(personId, input, accountId, session, db))
     // 必须先验证 person 归属
     const person = await findPersonScoped(personId, accountId, tx)
-    const cert = await (tx ?? prisma).certificate.create({
+    const cert = await tx.certificate.create({
       data: {
         personId,
         certType:   input.certType ?? null,
@@ -203,10 +226,12 @@ export const certificateService = {
     return cert
   },
 
-  async update(personId: number, certId: number, input: CertUpdateInput, accountId: string, session: SessionUser) {
-    const before = await findCertScoped(personId, certId, accountId)
-    const updated = await prisma.certificate.update({
-      where: { id: certId },
+  async update(personId: number, certId: number, input: CertUpdateInput, accountId: string, session: SessionUser, tx?: Prisma.TransactionClient): Promise<Certificate> {
+    if (!tx) return prisma.$transaction(db => certificateService.update(personId, certId, input, accountId, session, db))
+    const before = await findCertScoped(personId, certId, accountId, tx)
+    checkCertificate(before, input.expected)
+    const updated = await tx.certificate.update({
+      where: { id: certId, personId, deletedAt: null },
       data: {
         certType:   input.certType ?? null,
         certNo:     input.certNo ?? null,
@@ -217,76 +242,83 @@ export const certificateService = {
     })
     const changes = diffFields(before as Record<string, unknown>, updated as Record<string, unknown>, CERT_AUDIT_FIELDS)
     if (Object.keys(changes).length > 0) {
-      await recordCertHistory(updated, '修改', { prevExpiry: before.expiryDate ?? null, changedBy: changedBy(session) })
-      await logOp(session, '修改证件', `${updated.certType || '证件'}(#${updated.id})`, { changes })
+      await recordCertHistory(updated, '修改', { prevExpiry: before.expiryDate ?? null, changedBy: changedBy(session) }, tx)
+      await logOp(session, '修改证件', `${updated.certType || '证件'}(#${updated.id})`, { accountId, changes }, tx)
       // 变动流水：「证件更新」，不计入 ±本 数
-      const personInfo = await prisma.person.findUnique({
-        where: { id: personId }, select: { orgName: true, manager: true, name: true, idCard: true },
+      const personInfo = await tx.person.findUnique({
+        where: { id: personId, accountId, deletedAt: null }, select: { orgName: true, manager: true, name: true, idCard: true },
       })
       await recordChange({
         accountId, changeType: CHANGE_TYPES.CERT_UPDATE,
         person: personInfo ?? undefined,
         cert: { certType: updated.certType, certNo: updated.certNo, expiryDate: updated.expiryDate },
-      })
+      }, tx)
     }
     return updated
   },
 
-  async softDelete(personId: number, certId: number, accountId: string, session: SessionUser) {
-    const cert = await findCertScoped(personId, certId, accountId)
-    await prisma.certificate.update({ where: { id: certId }, data: { deletedAt: new Date() } })
-    await recordCertHistory(cert, '删除', { changedBy: changedBy(session) })
-    await logOp(session, '删除证件', `${cert.certType || '证件'}(#${cert.id}) 人员#${personId}`, { softDelete: true })
-    // 变动流水：「证件注销」，计 -1 本
-    const personInfo = await prisma.person.findUnique({
-      where: { id: personId }, select: { orgName: true, manager: true, name: true, idCard: true },
-    })
-    await recordChange({
-      accountId, changeType: CHANGE_TYPES.CERT_REMOVE,
-      person: personInfo ?? undefined,
-      cert: { certType: cert.certType, certNo: cert.certNo, expiryDate: cert.expiryDate },
+  async softDelete(personId: number, certId: number, accountId: string, session: SessionUser, expected?: CertUpdateInput['expected']) {
+    return prisma.$transaction(async tx => {
+      const cert = await findCertScoped(personId, certId, accountId, tx)
+      checkCertificate(cert, expected)
+      await tx.certificate.update({ where: { id: certId, personId, deletedAt: null }, data: { deletedAt: new Date() } })
+      await recordCertHistory(cert, '删除', { changedBy: changedBy(session) }, tx)
+      await logOp(session, '删除证件', `${cert.certType || '证件'}(#${cert.id}) 人员#${personId}`, { accountId, softDelete: true }, tx)
+      // 变动流水：「证件注销」，计 -1 本
+      const personInfo = await tx.person.findUnique({
+        where: { id: personId, accountId, deletedAt: null }, select: { orgName: true, manager: true, name: true, idCard: true },
+      })
+      await recordChange({
+        accountId, changeType: CHANGE_TYPES.CERT_REMOVE,
+        person: personInfo ?? undefined,
+        cert: { certType: cert.certType, certNo: cert.certNo, expiryDate: cert.expiryDate },
+      }, tx)
     })
   },
 
-  async extend(personId: number, certId: number, accountId: string, session: SessionUser): Promise<{ expiryDate: string }> {
-    const cert = await findCertScoped(personId, certId, accountId)
-    if (!cert.expiryDate) throw httpErrors.unprocessable('该证件无到期日期，无法延期')
-    const newExpiry = extendExpiry(cert.expiryDate)
-    if (!newExpiry) throw httpErrors.unprocessable('到期日期格式错误，无法延期')
-    const updated = await prisma.certificate.update({
-      where: { id: certId },
-      data: { expiryDate: newExpiry },
+  async extend(personId: number, certId: number, accountId: string, session: SessionUser, expected?: CertUpdateInput['expected']): Promise<{ expiryDate: string }> {
+    return prisma.$transaction(async tx => {
+      const cert = await findCertScoped(personId, certId, accountId, tx)
+      checkCertificate(cert, expected)
+      if (!cert.expiryDate) throw httpErrors.unprocessable('该证件无到期日期，无法延期')
+      const newExpiry = extendExpiry(cert.expiryDate)
+      if (!newExpiry) throw httpErrors.unprocessable('到期日期格式错误，无法延期')
+      const updated = await tx.certificate.update({
+        where: { id: certId, personId, deletedAt: null },
+        data: { expiryDate: newExpiry },
+      })
+      await recordCertHistory(updated, '续期', {
+        prevExpiry: cert.expiryDate,
+        changedBy: changedBy(session),
+        note: `${cert.expiryDate} → ${newExpiry}`,
+      }, tx)
+      await logOp(session, '延期', `${cert.certType || '证件'}(#${cert.id}) 人员#${personId}`, {
+        prev: cert.expiryDate, next: newExpiry,
+      }, tx)
+      return { expiryDate: newExpiry }
     })
-    await recordCertHistory(updated, '续期', {
-      prevExpiry: cert.expiryDate,
-      changedBy: changedBy(session),
-      note: `${cert.expiryDate} → ${newExpiry}`,
-    })
-    await logOp(session, '延期', `${cert.certType || '证件'}(#${cert.id}) 人员#${personId}`, {
-      prev: cert.expiryDate, next: newExpiry,
-    })
-    return { expiryDate: newExpiry }
   },
 
   /** 批量延期当前人员所有证件 — 历史 API 保留 */
   async extendAll(personId: number, accountId: string, session: SessionUser): Promise<{ updated: number }> {
-    await findPersonScoped(personId, accountId)
-    const certs = await prisma.certificate.findMany({ where: { personId, deletedAt: null } })
-    let updated = 0
-    for (const cert of certs) {
-      if (!cert.expiryDate) continue
-      const newExpiry = extendExpiry(cert.expiryDate)
-      if (!newExpiry) continue
-      const next = await prisma.certificate.update({ where: { id: cert.id }, data: { expiryDate: newExpiry } })
-      await recordCertHistory(next, '续期', {
-        prevExpiry: cert.expiryDate, changedBy: changedBy(session),
-        note: `${cert.expiryDate} → ${newExpiry}`,
-      })
-      updated++
-    }
-    if (updated > 0) {
-      await logOp(session, '批量延期', `人员#${personId}`, { updated, years: 3 })
-    }
-    return { updated }
+    return prisma.$transaction(async tx => {
+      const { certificates: certs } = await findPersonScoped(personId, accountId, tx)
+      let updated = 0
+      for (const cert of certs) {
+        if (!cert.expiryDate) continue
+        const newExpiry = extendExpiry(cert.expiryDate)
+        if (!newExpiry) continue
+        const next = await tx.certificate.update({ where: { id: cert.id, personId, deletedAt: null }, data: { expiryDate: newExpiry } })
+        await recordCertHistory(next, '续期', {
+          prevExpiry: cert.expiryDate, changedBy: changedBy(session),
+          note: `${cert.expiryDate} → ${newExpiry}`,
+        }, tx)
+        updated++
+      }
+      if (updated > 0) {
+        await logOp(session, '批量延期', `人员#${personId}`, { updated, years: 3 }, tx)
+      }
+      return { updated }
+    })
   },
 }

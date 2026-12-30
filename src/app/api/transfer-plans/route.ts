@@ -1,5 +1,7 @@
 import { prisma } from '@/lib/prisma'
-import { ok, created } from '@/server/http'
+import { logOp } from '@/lib/audit'
+import { auditPlan, checkPerson } from './_records'
+import { ok, created, httpErrors } from '@/server/http'
 import { route, WRITER_ROLES } from '@/server/handler'
 import { parseJsonBody } from '@/server/validation'
 import { transferPlanSchema } from './_schema'
@@ -16,21 +18,14 @@ export const GET = route({}, async ({ accountId }) => {
   return ok(plans)
 })
 
-export const POST = route({ roles: WRITER_ROLES }, async ({ req, accountId }) => {
+export const POST = route({ roles: WRITER_ROLES }, async ({ req, session, accountId }) => {
   const input = await parseJsonBody(req, transferPlanSchema)
-  const plan = await prisma.transferPlan.create({
-    data: {
-      accountId,
-      direction: input.direction,
-      name: input.name,
-      idCard: input.idCard ?? null,
-      orgName: input.orgName ?? null,
-      manager: input.manager ?? null,
-      certTypes: input.certTypes ?? null,
-      plannedDate: input.plannedDate ?? null,
-      note: input.note ?? null,
-      personId: input.personId ?? null,
-    },
+  if (input.idCard?.includes('*')) throw httpErrors.badRequest('请填写完整身份证号或留空')
+  const plan = await prisma.$transaction(async tx => {
+    await checkPerson(tx, input.personId, accountId)
+    const row = await tx.transferPlan.create({ data: { ...input, accountId } })
+    await logOp(session, '新增转入转出登记', accountId + ' #' + row.id, { after: auditPlan(row) }, tx)
+    return row
   })
   return created(plan)
 })

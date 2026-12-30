@@ -1,3 +1,4 @@
+import { mayRequest, forbidden, protectFields } from './access'
 // 路由 wrapper — 把 auth + 角色检查 + 错误翻译 + 上下文注入 集中处理
 //
 // 之前每个 handler 重复 5+ 行：
@@ -88,14 +89,16 @@ export function route<P = Record<string, never>>(
           throw httpErrors.forbidden('权限不足')
         }
         if (session && requireAccount) {
-          accountId = await getAccountId(req)
+          if (!mayRequest(req, session)) return forbidden()
+          accountId = await getAccountId(req, session)
           if (!accountId && req.headers.has('x-ledger-account')) throw httpErrors.conflict('当前账套已变更，请刷新页面后重试')
           if (!accountId) throw httpErrors.badRequest('未选择账套')
         }
       }
 
       const params = (await ctx.params) as P
-      return await handler({ req, params, session, accountId })
+      const response = await handler({ req, params, session, accountId })
+      return session && requireAccount ? await protectFields(response, session) : response
     } catch (e) {
       return toErrorResponse(e)
     }

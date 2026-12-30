@@ -15,6 +15,9 @@ model User {
   role           String    @default("viewer")
   isActive       Boolean   @default(true)
   sessionVersion Int       @default(0)
+  accessPolicy   String?
+  lastSeenAt     DateTime?
+  revision       Int       @default(1)
   failedAttempts Int       @default(0)
   lockoutUntil   DateTime?
   createdAt      DateTime  @default(now())
@@ -297,6 +300,11 @@ model SharedFile {
   id Int @id @default(autoincrement())
   accountId String
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  folder String @default("")
+  revision Int @default(1)
+  deletedAt DateTime?
+  updatedAt DateTime?
+  versions SharedFileVersion[]
   ownerId Int
   uploader String
   name String
@@ -344,4 +352,19 @@ model LegalFile {
   createdAt DateTime @default(now())
   legalCase LegalCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
   @@index([caseId])
+}
+
+model SharedFileVersion {
+  id        Int        @id @default(autoincrement())
+  fileId    Int
+  file      SharedFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  revision  Int
+  name      String
+  folder    String
+  mime      String
+  size      Int
+  data      Bytes
+  createdAt DateTime   @default(now())
+
+  @@unique([fileId, revision])
 }

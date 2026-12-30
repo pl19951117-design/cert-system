@@ -1,3 +1,4 @@
+import { diffFields, logOp } from '@/lib/audit'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { CASE_RESULTS, BUSINESS_CATEGORIES, CASE_TYPES, normalizeMoney } from '@/lib/business-records'
@@ -54,41 +55,59 @@ export function recordRoutes(kind: BusinessKind) {
   }
 }
 
+const previous = z.record(z.string(), z.string().nullable()).optional()
+const ids = z.array(z.number().int().positive()).optional()
+const deletion = z.object({ previous, files: ids, events: ids })
+const conflict = () => httpErrors.conflict('这条记录已被其他人修改或删除，请刷新后核对再保存')
+
+function assertUnchanged(current: Record<string, unknown>, expected?: Record<string, string | null>) {
+  if (expected && Object.entries(expected).some(([key, value]) => current[key] !== value)) throw conflict()
+}
+
+function checkDetails(rows: { id: number }[], expected?: number[]) {
+  if (!expected) return
+  const ids = new Set(expected)
+  if (rows.length !== ids.size || rows.some(row => !ids.has(row.id))) throw conflict()
+}
+
 export function recordItemRoutes(kind: BusinessKind) {
   const safety = kind === 'safety-inspections'
+  const label = safety ? '安全检查' : '法务案件'
   return {
-    PUT: route<{ id: string }>({ roles: WRITER_ROLES }, async ({ req, params, accountId }) => {
-      const id = parseId(params.id)
-      const original = z.record(z.string(), z.string().nullable()).optional()
-      const conflict = () => httpErrors.conflict('这条记录已被其他人修改或删除，请刷新后核对再保存')
-      // 只比较允许编辑的原始列，金额保留数据库中的元值。旧客户端仍可提交无快照请求。
-      if (safety) {
-        const { previous, ...data } = await parseJsonBody(req, safetySchema.extend({ previous: original }))
-        const { projectName, orgName, manager, inspectionDate, replyDeadline, amount } = previous ?? {}
-        const result = await prisma.safetyInspection.updateMany({
-          where: { id, accountId, projectName: projectName ?? undefined, orgName, manager, inspectionDate, replyDeadline, amount }, data,
-        })
-        if (!result.count) throw conflict()
-        return ok(await prisma.safetyInspection.findFirst({ where: { id, accountId }, include: { reports: { select: reportSelect } } }))
-      }
-      const { previous, ...data } = await parseJsonBody(req, legalSchema.extend({ previous: original }))
-      const current = await prisma.legalCase.findFirst({ where: { id, accountId } })
-      if (!current) throw httpErrors.notFound('记录不存在')
-      validateChoices(kind, data, current)
-      const { caseNo, orgName, manager, party, businessCategory, caseType, amount, hearingDate, result } = previous ?? current
-      const updated = await prisma.legalCase.updateMany({
-        where: { id, accountId, caseNo: caseNo ?? undefined, orgName, manager, party, businessCategory, caseType, amount, hearingDate, result }, data,
+    PUT: route<{ id: string }>({ roles: WRITER_ROLES }, async ({ req, params, accountId, session }) => {
+      const where = { id: parseId(params.id), accountId }
+      const body = await parseJsonBody(req, z.object({ previous }).passthrough())
+      return prisma.$transaction(async tx => {
+        const current = safety ? await tx.safetyInspection.findFirst({ where }) : await tx.legalCase.findFirst({ where })
+        if (!current) throw httpErrors.notFound('记录不存在')
+        assertUnchanged(current, body.previous)
+        const data = safety ? safetySchema.parse(body) : legalSchema.parse(body)
+        validateChoices(kind, data, current)
+        const updated = safety
+          ? await tx.safetyInspection.update({ where, data: safetySchema.parse(data), include: { reports: { select: reportSelect } } })
+          : await tx.legalCase.update({ where, data: legalSchema.parse(data), include: legalDetails })
+        const changes = diffFields(current, updated, Object.keys(data))
+        if (Object.keys(changes).length) await logOp(session, '修改' + label, label + '#' + where.id, { accountId, changes }, tx)
+        return ok(updated)
       })
-      if (!updated.count) throw conflict()
-      return ok(await prisma.legalCase.findFirst({ where: { id, accountId }, include: legalDetails }))
     }),
-    DELETE: route<{ id: string }>({ roles: WRITER_ROLES }, async ({ params, accountId }) => {
-      const id = parseId(params.id)
-      const result = safety
-        ? await prisma.safetyInspection.deleteMany({ where: { id, accountId } })
-        : await prisma.legalCase.deleteMany({ where: { id, accountId } })
-      if (!result.count) throw httpErrors.notFound('记录不存在')
-      return noContent()
+    DELETE: route<{ id: string }>({ roles: WRITER_ROLES }, async ({ req, params, accountId, session }) => {
+      const where = { id: parseId(params.id), accountId }
+      // A new attachment or event after the dialog opened must cancel the cascading deletion.
+      const expected = req.body ? await parseJsonBody(req, deletion) : {}
+      return prisma.$transaction(async tx => {
+        const current = safety
+          ? await tx.safetyInspection.findFirst({ where, include: { reports: { select: { id: true } } } })
+          : await tx.legalCase.findFirst({ where, include: { files: { select: { id: true } }, events: { select: { id: true } } } })
+        if (!current) throw httpErrors.notFound('记录不存在')
+        assertUnchanged(current, expected.previous)
+        checkDetails('reports' in current ? current.reports : current.files, expected.files)
+        checkDetails('events' in current ? current.events : [], expected.events)
+        if (safety) await tx.safetyInspection.delete({ where })
+        else await tx.legalCase.delete({ where })
+        await logOp(session, '删除' + label, label + '#' + where.id, { accountId, before: current }, tx)
+        return noContent()
+      })
     }),
   }
 }

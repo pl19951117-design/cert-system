@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 import { useId, useState } from 'react'
 import { EmploymentField, useDuplicateCheck } from './IdentityFields'
 import { Modal } from '@/components/Modal'
@@ -17,6 +18,7 @@ export type EditPersonModalProps = {
 }
 
 export function EditPersonModal({ person, onClose, onSaved, options }: EditPersonModalProps) {
+  const { policy } = useAccess()
   const [form, setForm] = useState<Record<string, string>>(() => ({
     name: person.name,
     employmentStatus: person.employmentStatus || '在职',
@@ -51,11 +53,10 @@ export function EditPersonModal({ person, onClose, onSaved, options }: EditPerso
       const changed = certs.filter((c, i) =>
         CERT_FIELDS_ADD.some(field => (person.certificates[i][field.key as keyof Person['certificates'][number]] ?? '') !== c[field.key]))
       if (!await duplicates.check({
-        personId: person.id, idCard: form.idCard,
+        personId: person.id, idCard: policy.maskId ? undefined : form.idCard,
         certificates: certs.map(c => ({ id: Number(c.id), certNo: c.certNo })),
       })) return
-      await personnelApi.update(person.id, form)
-      for (const c of changed) await personnelApi.updateCert(person.id, c.id, c)
+      await personnelApi.update(person, form, changed)
       onSaved()
       onClose()
     } catch {
@@ -89,6 +90,7 @@ export function EditPersonModal({ person, onClose, onSaved, options }: EditPerso
                 </label>
                 <input
                   id={id}
+                  disabled={policy.maskId && f.key === 'idCard'}
                   value={form[f.key] || ''}
                   onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
                   placeholder={f.placeholder || ''}

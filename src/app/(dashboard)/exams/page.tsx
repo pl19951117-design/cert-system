@@ -1,8 +1,10 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 import { LedgerExcel } from '@/components/ledger-excel'
 import { AlignedTable } from '@/components/aligned-table'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { apiFetch, getJSON } from '@/lib/api'
@@ -40,8 +42,9 @@ const FIELDS = [
   { key: 'issuer', label: '发证机构' },
 ]
 
-function FormModal({ title, f, setF, onSubmit, onClose, saving, people, linkedStatus }: {
+function FormModal({ editing = false, title, f, setF, onSubmit, onClose, saving, people, linkedStatus }: {
   title: string
+  editing?: boolean
   f: Record<string, string>
   setF: React.Dispatch<React.SetStateAction<Record<string, string>>>
   onSubmit: (e: React.FormEvent) => void
@@ -50,6 +53,8 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people, linkedSt
   people: PersonLite[]
   linkedStatus?: string
 }) {
+  const { can, policy } = useAccess()
+  const linkable = can('personnel') && !policy.maskId
   const issued = linkedStatus !== undefined
   const selectedPerson = people.find(p => String(p.id) === f.personId)
   const certs = selectedPerson?.certificates || []
@@ -72,7 +77,7 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people, linkedSt
   return (
     <Modal title={title} size="md" onClose={() => { if (!saving) onClose() }}>
         <form onSubmit={onSubmit} className="grid grid-cols-2 gap-3 p-5">
-          <div className="col-span-2 grid grid-cols-2 gap-3 p-3 bg-navy-50/60 border border-navy-100 rounded-xl">
+          {linkable && <div className="col-span-2 grid grid-cols-2 gap-3 p-3 bg-navy-50/60 border border-navy-100 rounded-xl">
             <div>
               <label htmlFor="exam-person" className="block text-xs font-semibold text-slate-600 mb-1">关联人员</label>
               <select id="exam-person" disabled={issued} value={f.personId || ''} onChange={e => selectPerson(e.target.value)} className="input-refined">
@@ -106,7 +111,7 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people, linkedSt
                 状态设为「已取证」保存时，将自动{f.certId ? '更新所选证件（续证，记入证件历史）' : '为该人员生成新证件'}。
               </div>
             )}
-          </div>
+          </div>}
           {FIELDS.map(field => (
             <div key={field.key}>
               <label htmlFor={`exam-${field.key}`} className="block text-xs font-semibold text-slate-600 mb-1">
@@ -114,7 +119,7 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people, linkedSt
               </label>
               <input id={`exam-${field.key}`} type={field.type || 'text'} required={field.required}
                 disabled={issued && !['regDate', 'manager', 'orgName'].includes(field.key)}
-                readOnly={!!selectedPerson && (field.key === 'name' || (field.key === 'idCard' && !!selectedPerson.idCard))}
+                readOnly={(field.key === 'idCard' && policy.maskId && editing) || !!selectedPerson && (field.key === 'name' || (field.key === 'idCard' && !!selectedPerson.idCard))}
                 value={f[field.key] || ''}
                 onChange={e => setF(p => ({ ...p, [field.key]: e.target.value }))}
                 className="input-refined" />
@@ -124,7 +129,8 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people, linkedSt
             <label htmlFor="exam-status" className="block text-xs font-semibold text-slate-600 mb-1">考试状态</label>
             <select id="exam-status" disabled={issued && linkedStatus !== EXAM_STATUS.PASSED} value={f.isPassed || '待考'} onChange={e => setF(p => ({ ...p, isPassed: e.target.value }))}
               className="input-refined">
-              {STATUS_OPTIONS.map(s => <option key={s} value={s} disabled={issued && s !== linkedStatus && s !== EXAM_STATUS.CERTIFIED}>{s}</option>)}
+              {STATUS_OPTIONS.map(s => <option key={s} value={s} disabled={(issued && s !== linkedStatus && s !== EXAM_STATUS.CERTIFIED) ||
+                (!issued && s === EXAM_STATUS.CERTIFIED && !!f.personId && !can('personnel', f.certId ? 'edit' : 'create'))}>{s}</option>)}
             </select>
           </div>
           <div className="col-span-2 flex gap-3 pt-2">
@@ -141,8 +147,11 @@ function FormModal({ title, f, setF, onSubmit, onClose, saving, people, linkedSt
 export default function ExamsPage() {
   const [exams, setExams] = useState<Exam[]>([])
   const [loading, setLoading] = useState(true)
-  const [canWrite, setCanWrite] = useState(false)
-  useEffect(() => { getJSON<{role:string}>('/api/auth/me').then(me => setCanWrite(me.role === 'editor' || me.role === 'super_admin')).catch(() => {}) }, [])
+  const { can, policy } = useAccess()
+  const canEdit = can('exams', 'edit')
+  const canAdd = can('exams', 'create')
+  const canDelete = can('exams', 'delete')
+  const canLink = can('personnel') && !policy.maskId
   const [showAdd, setShowAdd] = useState(false)
   const [form, setForm] = useState<Record<string, string>>({ isPassed: '待考' })
   const [saving, setSaving] = useState(false)
@@ -171,15 +180,16 @@ export default function ExamsPage() {
       .finally(() => { if (id === latest.current) setLoading(false) })
   }
 
-  function loadPeople() {
+  const loadPeople = useCallback(() => {
+    if (!canLink) return
     const version = ++latestPeople.current
     return getJSON<PersonLite[]>('/api/personnel')
       .then(data => { if (version === latestPeople.current) setPeople(data) })
       .catch(() => { if (version === latestPeople.current) setPeople([]) })
-  }
+  }, [canLink])
 
   useEffect(() => { load() }, [])
-  useEffect(() => { if (canWrite) loadPeople() }, [canWrite])
+  useEffect(() => { if (canAdd || canEdit) loadPeople() }, [canAdd, canEdit, loadPeople])
 
   const pendingAdmissions = exams.filter(canAdmit)
   const pendingAdmitCount = pendingAdmissions.length
@@ -251,11 +261,11 @@ export default function ExamsPage() {
           </p>
         </div>
         <button type="button" className="btn-secondary" data-exam-stats disabled={loading || failed} onClick={() => setTool('rates')}>通过率统计</button>
-        {canWrite && <button type="button" className="btn-secondary" data-exam-results
+        {canEdit && <button type="button" className="btn-secondary" data-exam-results
           disabled={loading || failed || !exams.some(e => e.isPassed === EXAM_STATUS.PENDING && !e.certLinked)}
           onClick={() => setTool('results')}>批量录入成绩</button>}
-        <LedgerExcel kind="exams" rows={filtered} canWrite={canWrite} onChanged={() => void load()} />
-        {canWrite && <button onClick={() => { setShowAdd(true); setForm({ isPassed: '待考' }) }}
+        <LedgerExcel kind="exams" rows={filtered} canWrite={canAdd} onChanged={() => void load()} />
+        {canAdd && <button onClick={() => { setShowAdd(true); setForm({ isPassed: '待考' }) }}
           className="btn-primary self-center !py-2 !px-4 !text-sm">
           + 添加报名
         </button>}
@@ -318,13 +328,13 @@ export default function ExamsPage() {
                   <td className="text-xs text-slate-500">{exam.certNo || '—'}</td>
                   <td className="text-xs">{exam.expiryDate || '—'}</td>
                   <td>
-                    {exam.personId ? (
+                    {exam.personId && !can('personnel') ? '已关联' : exam.personId ? (
                       <Link href={`/personnel?open=${exam.personId}`} className="text-xs text-emerald-600 hover:text-emerald-700 font-medium" title="在人员库中查看此人">
                         ✓ 已在库
                       </Link>
                     ) : exam.certLinked ? (
                       <span className="text-xs text-slate-500">关联人员已删除</span>
-                    ) : canWrite && canAdmit(exam) ? (
+                    ) : canEdit && canLink && can('personnel', 'create') && canAdmit(exam) ? (
                       <button onClick={() => setAdmitting(exam)}
                         className="px-2.5 py-1 rounded-md bg-navy-700 hover:bg-navy-800 text-white text-xs font-semibold transition-colors">
                         准入人员库
@@ -337,14 +347,14 @@ export default function ExamsPage() {
                       : exam.personId ? <span className="badge badge-slate">{exam.isPassed === EXAM_STATUS.CERTIFIED ? '待入库' : exam.isPassed === EXAM_STATUS.PASSED ? '待取证' : '未生成'}</span> : <span className="text-xs text-slate-300">—</span>}
                   </td>
                   <td>
-                    {canWrite && <div className="flex items-center gap-3">
-                      <button onClick={() => startEdit(exam)} className="text-xs text-navy-600 hover:text-navy-800 font-medium">编辑</button>
-                      {confirmDel === exam.id ? (
+                    {(canEdit || canDelete) && <div className="flex items-center gap-3">
+                      {canEdit && <button onClick={() => startEdit(exam)} className="text-xs text-navy-600 hover:text-navy-800 font-medium">编辑</button>}
+                      {canDelete && (confirmDel === exam.id ? (
                         <><button onClick={() => deleteExam(exam)} className="text-xs text-red-500 font-semibold">确认</button>
                         <button onClick={() => setConfirmDel(null)} className="text-xs text-slate-400">取消</button></>
                       ) : (
                         <button onClick={() => setConfirmDel(exam.id)} className="text-xs text-slate-400 hover:text-red-500">删除</button>
-                      )}
+                      ))}
                     </div>}
                   </td>
                 </tr>
@@ -356,7 +366,7 @@ export default function ExamsPage() {
       )}
 
       {tool === 'rates' && <ExamRates exams={exams} onClose={() => setTool(null)} />}
-      {canWrite && tool === 'results' && <ExamResults exams={exams} onClose={() => setTool(null)} onSaved={() => void load()} />}
+      {canEdit && tool === 'results' && <ExamResults exams={exams} onClose={() => setTool(null)} onSaved={() => void load()} />}
       {tool && typeof tool === 'object' && <ExamTimeline exam={tool} onClose={() => setTool(null)} />}
       {showAdd && <FormModal title="添加报名记录" f={form} setF={setForm} onSubmit={addExam} onClose={() => setShowAdd(false)} saving={saving} people={people} />}
       {admitting && (
@@ -367,7 +377,7 @@ export default function ExamsPage() {
           onDone={() => { load(); loadPeople() }}
         />
       )}
-      {editingExam && <FormModal title="编辑报名记录" linkedStatus={editingExam.certLinked ? editingExam.isPassed : undefined} f={editForm} setF={setEditForm} onSubmit={saveEdit} onClose={() => setEditingExam(null)} saving={saving} people={people} />}
+      {editingExam && <FormModal editing title="编辑报名记录" linkedStatus={editingExam.certLinked ? editingExam.isPassed : undefined} f={editForm} setF={setEditForm} onSubmit={saveEdit} onClose={() => setEditingExam(null)} saving={saving} people={people} />}
     </div>
   )
 }

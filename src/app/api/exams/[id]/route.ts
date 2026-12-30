@@ -1,3 +1,4 @@
+import { logOp } from '@/lib/audit'
 import { prisma } from '@/lib/prisma'
 import { ok, noContent, httpErrors } from '@/server/http'
 import { route, WRITER_ROLES } from '@/server/handler'
@@ -14,14 +15,15 @@ export const PUT = route<Params>({ roles: WRITER_ROLES }, async ({ req, params, 
   return ok(await saveExam(input, accountId, session, parseId(params.id), { expected, expectedTarget }))
 })
 
-export const DELETE = route<Params>({ roles: WRITER_ROLES }, async ({ req, params, accountId }) => {
+export const DELETE = route<Params>({ roles: WRITER_ROLES }, async ({ req, params, accountId, session }) => {
   const id = parseId(params.id)
   const expected = req.body ? (await parseJsonBody(req, z.object({ expected: examSnapshot }))).expected : undefined
   await prisma.$transaction(async tx => {
     const exam = await tx.exam.findFirst({ where: { id, accountId } })
     if (!exam) throw httpErrors.notFound('报名记录不存在')
-    checkExamSnapshot(exam, expected)
+    checkExamSnapshot(exam, expected, session.policy?.maskId)
     await tx.exam.delete({ where: { id, accountId } })
+    await logOp(session, '删除考试报名', '报名#' + id, { accountId, name: exam.name, result: exam.isPassed }, tx)
   })
   return noContent()
 })

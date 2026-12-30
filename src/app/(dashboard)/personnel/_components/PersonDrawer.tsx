@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 // 人员详情抽屉 —— 在列表里点姓名即可从右侧滑出查看，不离开当前页面（筛选、滚动位置都保留）。
 // 完整的证件增删改仍在 /personnel/[id] 页面完成，这里只做「快速查看 + 常用入口」。
 
@@ -43,6 +44,7 @@ type Props = {
 }
 
 export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
+  const { can } = useAccess()
   const [history, setHistory] = useState<HistoryItem[] | null>(null)
 
   useEffect(() => {
@@ -115,9 +117,9 @@ export function PersonDrawer({ person: p, maps, onClose, onEdit }: Props) {
             <Link href={`/personnel/${p.id}`} className="btn-primary !px-3 !py-1.5 !text-xs">
               个人档案
             </Link>
-            <Link href={`/personnel/${p.id}/print`} className="btn-secondary !px-3 !py-1.5 !text-xs">
+            {can('personnel', 'export') && <Link href={`/personnel/${p.id}/print`} className="btn-secondary !px-3 !py-1.5 !text-xs">
               打印
-            </Link>
+            </Link>}
           </div>
         </div>
 

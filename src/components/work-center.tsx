@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -147,6 +149,7 @@ export function WorkBell({ disabled }: {disabled: boolean}) {
 }
 
 function WorkList({ onChoose }: {onChoose?: () => void}) {
+  const { visible } = useAccess()
   const { summary: s, failed, loading, refresh } = useWorkCenter()
   if (!s || failed) return <div role="status" className="work-retry">
     {loading ? '正在同步待办…' : <>待办暂时无法加载<button type="button" onClick={refresh}>重新加载</button></>}
@@ -162,7 +165,8 @@ function WorkList({ onChoose }: {onChoose?: () => void}) {
     { key: 'education', icon: GraduationCap, text: `${s.educationYear} 年继续教育`, count: s.education, unit: '本', href: `/education?year=${s.educationYear}&task=pending` },
     { key: 'transfer', icon: ArrowLeftRight, text: '转入转出待办', count: s.transfers, unit: '条', href: '/transfers?task=pending',
       note: s.overdueTransfers ? `超期 ${s.overdueTransfers}` : '', late: s.overdueTransfers > 0 },
-  ]
+  ].filter(item => visible(item.href))
+  if (!items.length) return <p className="work-caption">当前没有可查看的待办。</p>
   const duplicateCases = s.hearings - s.unclassifiedHearings
   return (
     <>

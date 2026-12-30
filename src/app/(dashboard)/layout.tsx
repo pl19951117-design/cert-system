@@ -1,3 +1,5 @@
+import { AccessProvider, PageAccess } from '@/components/access-provider'
+import { defaultPolicy, canAccess } from '@/lib/access'
 import './workspace.css'
 import { redirect } from 'next/navigation'
 import { getSession, getDashboardAccounts } from '@/lib/auth'
@@ -14,12 +16,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   const { account, accountIds } = await getDashboardAccounts()
 
-  const initial = account ? await getWorkSummary(account).catch(error => {
+  const initial = account ? await getWorkSummary(account, new Date(), session).catch(error => {
     console.error('[work-items] 待办汇总失败', error)
     return null
   }) : null
 
   return (
+    <AccessProvider account={account} admin={session.role === 'super_admin'} policy={session.policy ?? defaultPolicy(session.role)}>
     <WorkProvider key={JSON.stringify([session.userId, account])} userId={session.userId} account={account} initial={initial}>
       <div className="flex min-h-full">
         <a href="#main-content" className="skip-link no-print">跳转到主要内容</a>
@@ -36,12 +39,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
             否则 router.refresh() 只刷新服务端组件，客户端组件维持旧数据。
           */}
           <div className="app-content" key={account || '__none__'}>
-            {children}
+            <PageAccess>{children}</PageAccess>
           </div>
         </main>
         <Toaster />
-        <CommandPalette key={account} canWrite={session.role !== 'viewer'} isSuperAdmin={session.role === 'super_admin'} />
+        <CommandPalette key={account} canWrite={canAccess(session, 'personnel', 'create')} isSuperAdmin={session.role === 'super_admin'} />
       </div>
     </WorkProvider>
+    </AccessProvider>
   )
 }

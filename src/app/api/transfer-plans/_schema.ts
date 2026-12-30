@@ -12,3 +12,10 @@ export const transferPlanSchema = z.object({
   note: trimmedNullable,
   personId: z.coerce.number().int().positive().nullish().catch(null),
 })
+
+const text = z.string().nullable()
+export const transferSnapshot = z.object({
+  id: z.number().int().positive(), direction: z.string(), name: z.string(), orgName: text, manager: text,
+  idCard: text, plannedDate: text, note: text, certTypes: text, status: z.string(),
+  personId: z.number().nullable(), completedAt: text,
+})

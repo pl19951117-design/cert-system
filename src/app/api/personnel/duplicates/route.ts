@@ -14,8 +14,9 @@ const schema = z.object({
   })).optional(),
 })
 
-export const POST = route({ roles: WRITER_ROLES }, async ({ req, accountId }) => {
+export const POST = route({ roles: WRITER_ROLES }, async ({ req, accountId, session }) => {
   const input = await parseJsonBody(req, schema)
+  if (session.policy?.maskId) input.idCard = undefined
   const people = await prisma.person.findMany({
     where: { accountId, deletedAt: null },
     select: {

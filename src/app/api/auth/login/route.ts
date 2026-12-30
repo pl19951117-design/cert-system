@@ -1,6 +1,7 @@
+import { resolvePolicy } from '@/lib/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { verifyPassword, signToken, COOKIE_CONFIG, hashPassword } from '@/lib/auth'
+import { decodeAccountCookie, verifyPassword, signToken, COOKIE_CONFIG, hashPassword } from '@/lib/auth'
 
 export async function POST(req: NextRequest) {
   try {
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest) {
 
     await prisma.user.update({
       where: { id: user.id },
-      data: { failedAttempts: 0, lockoutUntil: null },
+      data: { failedAttempts: 0, lockoutUntil: null, lastSeenAt: new Date() },
     })
 
     const token = await signToken({
@@ -58,6 +59,9 @@ export async function POST(req: NextRequest) {
 
     const res = NextResponse.json({ ok: true })
     res.cookies.set({ ...COOKIE_CONFIG, value: token })
+    const { accounts } = resolvePolicy(user.role, user.accessPolicy)
+    const previous = decodeAccountCookie(req.cookies.get('cert-account')?.value)
+    if (accounts && previous && !accounts.includes(previous)) res.cookies.delete('cert-account')
     return res
   } catch (e) {
     console.error('[login] 失败:', e)

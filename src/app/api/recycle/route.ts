@@ -1,3 +1,5 @@
+import { canAccess } from '@/lib/access'
+import { mayRequest, forbidden } from '@/server/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionFromRequest, getAccountId } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
@@ -8,7 +10,8 @@ import { rmSync } from 'fs'
 export async function GET(req: NextRequest) {
   const session = await getSessionFromRequest(req)
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const accountId = await getAccountId(req)
+  if (!mayRequest(req, session)) return forbidden()
+  const accountId = await getAccountId(req, session)
   if (!accountId) return NextResponse.json({ persons: [], certs: [] })
 
   const [persons, certs] = await Promise.all([
@@ -30,10 +33,12 @@ export async function POST(req: NextRequest) {
   const session = await getSessionFromRequest(req)
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   if (session.role === 'viewer') return NextResponse.json({ error: '无权限' }, { status: 403 })
-  const accountId = await getAccountId(req)
+  if (!mayRequest(req, session)) return forbidden()
+  const accountId = await getAccountId(req, session)
   if (!accountId) return NextResponse.json({ error: '未选择账套' }, { status: 400 })
 
   const { action, type, id } = await req.json().catch(() => ({}))
+  if (!canAccess(session, 'personnel', action === 'restore' ? 'edit' : 'delete')) return forbidden()
   if (!action || !type || !id) return NextResponse.json({ error: '参数不完整' }, { status: 400 })
 
   if (type === 'person') {

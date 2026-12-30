@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+import { personnelApi } from '@/lib/personnel/api'
 import { AttachmentPreview } from '@/components/attachment-preview'
 import { Modal } from '@/components/Modal'
 import { EmploymentField, useDuplicateCheck } from '../_components/IdentityFields'
@@ -51,18 +53,16 @@ function PersonDetail({ personId }: { personId: string }) {
   const query = useSearchParams()
   const [view, setView] = useState<ActivityView>(() => query.get('tab') === 'history' ? '变更时间线' : '证件')
 
-  const [canWrite, setCanWrite] = useState(false)
-  useEffect(() => {
-    let active = true
-    getJSON<{ role: string }>('/api/auth/me')
-      .then(({ role }) => { if (active) setCanWrite(role === 'editor' || role === 'super_admin') })
-      .catch(() => { /* 未确认权限时仅显示查阅、打印和下载操作 */ })
-    return () => { active = false }
-  }, [])
+  const { can, policy } = useAccess()
+  const canEdit = can('personnel', 'edit')
+  const canCreate = can('personnel', 'create')
+  const canDelete = can('personnel', 'delete')
+  const canExport = can('personnel', 'export')
+  const canSeeExams = can('exams', 'view')
 
   const [person, setPerson] = useState<Person | null>(null)
   const [loading, setLoading] = useState(true)
-  const [editingPerson, setEditingPerson] = useState(false)
+  const [editingPerson, setEditingPerson] = useState<Person | null>(null)
   const [personForm, setPersonForm] = useState<Record<string, string>>({})
   const [personSaving, setPersonSaving] = useState(false)
 
@@ -149,21 +149,18 @@ function PersonDetail({ personId }: { personId: string }) {
       socialSecurity: person.socialSecurity || '',
       sortOrder: person.sortOrder?.toString() || '',
     })
-    setEditingPerson(true)
+    setEditingPerson(person)
   }
 
   async function savePerson(e: React.FormEvent) {
     e.preventDefault()
+    if (!editingPerson || personSaving) return
     setPersonSaving(true)
     try {
-      if (!await duplicates.check({ personId: Number(personId), idCard: personForm.idCard })) return
-      await apiFetch(`/api/personnel/${personId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(personForm),
-      })
+      if (!await duplicates.check({ personId: Number(personId), idCard: policy.maskId ? undefined : personForm.idCard })) return
+      await personnelApi.update(editingPerson, personForm)
       toast('已保存', 'success')
-      setEditingPerson(false)
+      setEditingPerson(null)
       load()
     } catch { /* toast 已弹 */ }
     finally { setPersonSaving(false) }
@@ -174,11 +171,7 @@ function PersonDetail({ personId }: { personId: string }) {
     setCertSaving(true)
     try {
       if (!await duplicates.check({ personId: Number(personId), certificates: [{ certNo: certForm.certNo }] })) return
-      await apiFetch(`/api/personnel/${personId}/certs`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(certForm),
-      })
+      await personnelApi.createCert(Number(personId), certForm)
       toast('证件已添加', 'success')
       setShowAddCert(false)
       setCertForm({})
@@ -195,11 +188,7 @@ function PersonDetail({ personId }: { personId: string }) {
       if (!await duplicates.check({
         personId: Number(personId), certificates: [{ id: editingCert.id, certNo: editCertForm.certNo }],
       })) return
-      await apiFetch(`/api/personnel/${personId}/certs/${editingCert.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editCertForm),
-      })
+      await personnelApi.updateCert(Number(personId), editingCert, editCertForm)
       toast('已保存', 'success')
       setEditingCert(null)
       load(); loadHistory()
@@ -207,9 +196,9 @@ function PersonDetail({ personId }: { personId: string }) {
     finally { setCertSaving(false) }
   }
 
-  async function deleteCert(certId: number) {
+  async function deleteCert(cert: Cert) {
     try {
-      await apiFetch(`/api/personnel/${personId}/certs/${certId}`, { method: 'DELETE' })
+      await personnelApi.deleteCert(Number(personId), cert)
       toast('证件已删除', 'success')
       setConfirmDelCert(null)
       load(); loadHistory()
@@ -227,7 +216,7 @@ function PersonDetail({ personId }: { personId: string }) {
           <span className="text-xs font-semibold text-slate-600">
             {certId === null ? '个人附件' : '证件附件'}（{files.length}）
           </span>
-          {canWrite && <button onClick={() => triggerUpload(certId)} disabled={uploadingCertId !== undefined}
+          {canCreate && <button onClick={() => triggerUpload(certId)} disabled={uploadingCertId !== undefined}
             className="text-sm text-navy-700 hover:underline font-medium disabled:opacity-50">
             {uploadingCertId === certId ? '上传中…' : '+ 上传附件'}
           </button>}
@@ -240,9 +229,9 @@ function PersonDetail({ personId }: { personId: string }) {
               {a.fileName || `附件 ${a.id}`}
             </button>
             <button onClick={() => setPreview(a)} className="shrink-0 text-navy-700 hover:underline">预览</button>
-            <a href={`/api/personnel/${personId}/attachments/${a.id}`} download={a.fileName || undefined}
-              className="shrink-0 text-navy-700 hover:underline">下载</a>
-            {canWrite && (confirmDelAtt === a.id ? (
+            {canExport && <a href={`/api/personnel/${personId}/attachments/${a.id}`} download={a.fileName || undefined}
+              className="shrink-0 text-navy-700 hover:underline">下载</a>}
+            {canDelete && (confirmDelAtt === a.id ? (
               <>
                 <button onClick={() => deleteAttachment(a.id)} className="text-red-700 font-semibold shrink-0">确认</button>
                 <button onClick={() => setConfirmDelAtt(null)} className="text-slate-600 shrink-0">取消</button>
@@ -264,7 +253,7 @@ function PersonDetail({ personId }: { personId: string }) {
 
   return (
     <div data-person-dossier={person.id}>
-      {canWrite && <input ref={fileInputRef} type="file" onChange={handleFileChange} className="hidden" />}
+      {canCreate && <input ref={fileInputRef} type="file" onChange={handleFileChange} className="hidden" />}
       {/* 返回 + 页头 */}
       <div className="flex items-center gap-3 mb-6">
         <button aria-label="返回人员证件管理" onClick={() => router.push('/personnel')} className="text-slate-500 hover:text-slate-600 transition-colors">
@@ -279,8 +268,8 @@ function PersonDetail({ personId }: { personId: string }) {
             <p className="text-xs text-slate-500 mt-0.5">{person.employmentStatus ?? '在职'} · {person.orgName || '未分配建制'} · {person.certificates.length} 本证件</p>
           </div>
         </div>
-        <button onClick={() => router.push(`/personnel/${personId}/print`)}
-          className="btn-secondary self-center !py-2 !px-4 !text-sm">打印档案</button>
+        {canExport && <button onClick={() => router.push(`/personnel/${personId}/print`)}
+          className="btn-secondary self-center !py-2 !px-4 !text-sm">打印档案</button>}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-[minmax(230px,32%)_minmax(0,1fr)] gap-4">
@@ -289,16 +278,16 @@ function PersonDetail({ personId }: { personId: string }) {
           <div className="card-elevated overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
               <span className="text-sm font-semibold text-slate-800">人员信息</span>
-              {canWrite && !editingPerson && (
+              {canEdit && !editingPerson && (
                 <button onClick={startEditPerson} className="text-xs text-navy-600 hover:text-navy-800 font-medium">编辑</button>
               )}
             </div>
-            {canWrite && editingPerson ? (
+            {canEdit && editingPerson ? (
               <form onSubmit={savePerson} className="p-5 space-y-3">
                 {PERSON_FIELDS.map(f => (
                   <div key={f.key}>
                     <label htmlFor={`profile-${f.key}`} className="block text-xs font-semibold text-slate-500 mb-1">{f.label}</label>
-                    <input id={`profile-${f.key}`} required={f.required}
+                    <input id={`profile-${f.key}`} required={f.required} disabled={policy.maskId && f.key === 'idCard'}
                       value={personForm[f.key] || ''}
                       onChange={e => setPersonForm(prev => ({ ...prev, [f.key]: e.target.value }))}
                       className="input-refined !py-1.5"
@@ -308,7 +297,7 @@ function PersonDetail({ personId }: { personId: string }) {
                 <EmploymentField value={personForm.employmentStatus}
                   onChange={employmentStatus => setPersonForm(prev => ({ ...prev, employmentStatus }))} />
                 <div className="flex gap-2 pt-1">
-                  <button type="button" onClick={() => setEditingPerson(false)} className="btn-secondary flex-1 !py-1.5">取消</button>
+                  <button type="button" onClick={() => setEditingPerson(null)} className="btn-secondary flex-1 !py-1.5">取消</button>
                   <button type="submit" disabled={personSaving} className="btn-primary flex-1 !py-1.5">
                     {personSaving ? '保存中…' : '保存'}
                   </button>
@@ -332,7 +321,7 @@ function PersonDetail({ personId }: { personId: string }) {
         <section className="min-w-0" aria-label="个人档案">
           <div className="card-elevated overflow-hidden">
             <div className="flex gap-1 flex-wrap p-2 border-b border-slate-200" role="group" aria-label="档案内容">
-              {(Object.keys(tabs) as ActivityView[]).map(tab => <button key={tab} type="button" data-dossier-tab={tab}
+              {(Object.keys(tabs) as ActivityView[]).filter(tab => canSeeExams || !['考试', '继续教育'].includes(tab)).map(tab => <button key={tab} type="button" data-dossier-tab={tab}
                 aria-pressed={view === tab} onClick={() => setView(tab)}
                 className="px-2 h-9 text-[13px] rounded text-slate-600 hover:bg-slate-100 aria-pressed:font-semibold aria-pressed:bg-[var(--brand-tint)] aria-pressed:text-[var(--brand-ink)]">
                 {tab} <span className="tabular-nums">{tabs[tab]}</span>
@@ -343,7 +332,7 @@ function PersonDetail({ personId }: { personId: string }) {
               : <>
                 <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
                   <span className="text-sm font-semibold text-slate-800">证件列表</span>
-                  {canWrite && <button
+                  {canCreate && <button
                     onClick={() => { setShowAddCert(true); setCertForm({}) }}
                     className="text-xs text-navy-600 hover:text-navy-800 font-medium"
                   >
@@ -352,7 +341,7 @@ function PersonDetail({ personId }: { personId: string }) {
                 </div>
 
                 {person.certificates.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-500">{canWrite ? '暂无证件，点击右上角添加' : '暂无证件'}</div>
+                  <div className="p-8 text-center text-sm text-slate-500">{canCreate ? '暂无证件，点击右上角添加' : '暂无证件'}</div>
                 ) : (
                   <div className="divide-y divide-slate-100">
                     {person.certificates.map(c => {
@@ -377,13 +366,13 @@ function PersonDetail({ personId }: { personId: string }) {
                             </div>
                             <div className="flex items-center gap-2 flex-shrink-0">
                               <button onClick={() => setHistoryCertId(c.id)} className="text-xs text-slate-500 hover:text-blue-500">历史</button>
-                              {canWrite && <button
+                              {canEdit && <button
                                 onClick={() => { setEditingCert(c); setEditCertForm({ certType: c.certType || '', certNo: c.certNo || '', issueDate: c.issueDate || '', expiryDate: c.expiryDate || '', issuer: c.issuer || '' }) }}
                                 className="text-xs text-slate-500 hover:text-navy-700"
                               >编辑</button>}
-                              {canWrite && (confirmDelCert === c.id ? (
+                              {canDelete && (confirmDelCert === c.id ? (
                                 <>
-                                  <button onClick={() => deleteCert(c.id)} className="text-xs text-red-500 font-semibold">确认</button>
+                                  <button onClick={() => deleteCert(c)} className="text-xs text-red-500 font-semibold">确认</button>
                                   <button onClick={() => setConfirmDelCert(null)} className="text-xs text-slate-500">取消</button>
                                 </>
                               ) : (
@@ -403,7 +392,7 @@ function PersonDetail({ personId }: { personId: string }) {
         </section>
       </div>
 
-      {canWrite && (showAddCert || editingCert) && (
+      {((canCreate && showAddCert) || (canEdit && editingCert)) && (
         <Modal size="sm" title={editingCert ? '编辑证件' : '添加证件'} onClose={() => {
           if (!certSaving) {
             setShowAddCert(false)
@@ -432,7 +421,7 @@ function PersonDetail({ personId }: { personId: string }) {
           </form>
         </Modal>
       )}
-      {preview && <AttachmentPreview key={preview.id} source={`/api/personnel/${personId}/attachments/${preview.id}?inline=1`}
+      {preview && <AttachmentPreview allowDownload={canExport} key={preview.id} source={`/api/personnel/${personId}/attachments/${preview.id}?inline=1`}
         fileName={preview.fileName || `附件 ${preview.id}`} onClose={() => setPreview(null)} />}
       {historyCertId !== null && (
         <Modal size="md" title="证件变更历史" onClose={() => setHistoryCertId(null)}>

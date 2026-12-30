@@ -155,10 +155,12 @@ export default function AdminPage() {
       </div>
 
       {/* Tab 导航 */}
-      <div className="filter-bar !p-1 w-fit !mb-6 flex gap-1">
+      <div className="filter-bar !p-1 w-fit !mb-6 flex flex-wrap gap-1">
         {tabs.map(t => (
           <button
             key={t.key}
+            data-admin-tab={t.key}
+            aria-pressed={tab === t.key}
             onClick={() => setTab(t.key)}
             className={`px-5 py-2 rounded-[10px] text-sm font-medium transition-all ${
               tab === t.key
@@ -174,7 +176,7 @@ export default function AdminPage() {
       {loading ? (
         <div className="text-sm text-slate-400 py-8 text-center">加载中…</div>
       ) : tab === 'users' ? (
-        <UserManagement currentUserId={currentUserId} />
+        <UserManagement currentUserId={currentUserId} accounts={accounts} />
       ) : tab === 'lan' ? (
         <LanSharing />
       ) : tab === 'accounts' ? (

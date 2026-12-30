@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 import { AlignedTable } from '@/components/aligned-table'
 import { useMemo, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
@@ -35,6 +36,7 @@ function BeforeAfter({ before, after, toUnpaid }: { before: string; after: strin
 }
 
 export function BulkSocialModal({ people, onClose, onSynced }: BulkSocialModalProps) {
+  const { can } = useAccess()
   const [busy, setBusy]     = useState(false)
   const [err, setErr]       = useState('')
   const [result, setResult] = useState<SyncSocialResult | null>(null)
@@ -100,12 +102,12 @@ export function BulkSocialModal({ people, onClose, onSynced }: BulkSocialModalPr
           <button onClick={downloadSocialTemplate} className="btn-secondary flex-1 !text-xs">
             下载模板
           </button>
-          <button className="btn-secondary flex-1 !text-xs" onClick={() => {
+          {can('personnel', 'export') && <button className="btn-secondary flex-1 !text-xs" onClick={() => {
             const book = XLSX.utils.book_new()
             const sheet = XLSX.utils.aoa_to_sheet([['身份证号','社保情况'], ...people.filter(p => p.idCard).map(p => [p.idCard,p.socialSecurity || '未参保'])])
             XLSX.utils.book_append_sheet(book,sheet,'社保清单')
             XLSX.writeFile(book,'社保清单.xlsx')
-          }}>导出数据</button>
+          }}>导出数据</button>}
           <button
             onClick={() => fileRef.current?.click()}
             disabled={busy}

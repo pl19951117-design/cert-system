@@ -5,9 +5,9 @@ import { route, WRITER_ROLES } from '@/server/handler'
 import { planRegroup } from '@/server/personnel/ordering'
 import { logOp } from '@/lib/audit'
 
-export const POST = route({ roles: WRITER_ROLES }, async ({ accountId, session }) => {
+export const POST = route({ roles: WRITER_ROLES }, async ({ accountId, session }) => prisma.$transaction(async tx => {
   // 与列表 API 完全一致的展示顺序
-  const ordered = await prisma.person.findMany({
+  const ordered = await tx.person.findMany({
     where: { accountId, deletedAt: null },
     orderBy: [{ sortOrder: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
     select: { id: true, orgName: true, manager: true, sortOrder: true },
@@ -24,14 +24,11 @@ export const POST = route({ roles: WRITER_ROLES }, async ({ accountId, session }
   })
 
   if (updates.length > 0) {
-    // 交互式事务：人数多时写入较久，显式放宽超时（数组式事务不支持 timeout 选项）
-    await prisma.$transaction(async (tx) => {
-      for (const u of updates) {
-        await tx.person.update({ where: { id: u.id }, data: { sortOrder: u.sortOrder } })
-      }
-    }, { timeout: 60000 })
-    await logOp(session, '按建制归类', accountId, { total: ordered.length, moved: updates.length })
+    for (const u of updates) {
+      await tx.person.update({ where: { id: u.id, accountId, deletedAt: null }, data: { sortOrder: u.sortOrder } })
+    }
+    await logOp(session, '按建制归类', accountId, { total: ordered.length, moved: updates.length }, tx)
   }
 
   return ok({ total: ordered.length, moved: updates.length })
-})
+}, { timeout: 60000 }))

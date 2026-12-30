@@ -3,6 +3,7 @@ import { cache } from 'react'
 import { cookies } from 'next/headers'
 import { NextRequest } from 'next/server'
 import crypto from 'crypto'
+import { resolvePolicy, type AccessPolicy } from './access'
 
 // JWT 签名密钥解析（**惰性**：只在真正签发/校验令牌时解析，绝不在模块加载时执行）：
 //   1) 环境变量 JWT_SECRET 优先（桌面版由 Electron 主进程注入每台机器独立的随机密钥；
@@ -30,10 +31,12 @@ export type SessionUser = {
   username: string
   role: string
   displayName: string
+  policy?: AccessPolicy
 }
 
 export async function signToken(payload: SessionUser, sessionVersion = 0) {
-  return new SignJWT({ ...payload, sessionVersion })
+  const { userId, username, role, displayName } = payload
+  return new SignJWT({ userId, username, role, displayName, sessionVersion })
     .setProtectedHeader({ alg: 'HS256' })
     .setExpirationTime('24h')
     .sign(getSecret())
@@ -61,10 +64,11 @@ async function currentSession(token?: string): Promise<SessionUser | null> {
   const { prisma } = await import('@/lib/prisma')
   const user = await prisma.user.findUnique({
     where: { id: payload.userId },
-    select: { id: true, username: true, displayName: true, role: true, isActive: true, sessionVersion: true },
+    select: { id: true, username: true, displayName: true, role: true, isActive: true, sessionVersion: true, accessPolicy: true },
   })
   if (!user?.isActive || user.username !== payload.username || user.sessionVersion !== payload.sessionVersion) return null
-  return { userId: user.id, username: user.username, displayName: user.displayName, role: user.role }
+  return { userId: user.id, username: user.username, displayName: user.displayName, role: user.role,
+    policy: resolvePolicy(user.role, user.accessPolicy) }
 }
 
 export const getSession = cache(async () => currentSession((await cookies()).get(COOKIE)?.value))
@@ -101,9 +105,10 @@ export function decodeAccountCookie(raw: string | undefined): string {
   }
 }
 
-export async function accountContext(rawCookie?: string) {
+export async function accountContext(rawCookie?: string, allowed: string[] | null = null) {
   const { prisma } = await import('@/lib/prisma')
   const accounts = await prisma.account.findMany({
+    where: allowed === null ? {} : { id: { in: allowed } },
     select: { id: true },
     orderBy: [{ sortOrder: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }, { id: 'asc' }],
   })
@@ -114,15 +119,19 @@ export async function accountContext(rawCookie?: string) {
 }
 
 export const getDashboardAccounts = cache(async () =>
-  accountContext((await cookies()).get('cert-account')?.value)
+  accountContext((await cookies()).get('cert-account')?.value, (await getSession())?.policy?.accounts)
 )
 
-export async function getAccountId(req: NextRequest): Promise<string> {
+export async function getAccountId(req: NextRequest, session?: SessionUser): Promise<string> {
+  const actor = session ?? await getSessionFromRequest(req)
+  if (!actor) return ''
+  const allowed = actor.policy?.accounts ?? null
   const raw = req.cookies.get('cert-account')?.value
   const saved = decodeAccountCookie(raw)
+  if (allowed && saved && !allowed.includes(saved)) return ''
   const { prisma } = await import('@/lib/prisma')
   const selected = saved && await prisma.account.findUnique({ where: { id: saved }, select: { id: true } })
-  const account = selected ? selected.id : (await accountContext()).account
+  const account = selected ? selected.id : (await accountContext(undefined, allowed)).account
   const expected = req.headers.get('x-ledger-account')
   if (expected && decodeAccountCookie(expected) !== account) return ''
   // A removed account must not redirect a pending write to another company.

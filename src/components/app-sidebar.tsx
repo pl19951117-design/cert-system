@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -50,6 +52,7 @@ type Props = {
 const iconProps = { size: 18, strokeWidth: 1.7, 'aria-hidden': true } as const
 
 export function AppSidebar({ user, account, accounts }: Props) {
+  const { visible } = useAccess()
   const { summary, failed } = useWorkCenter()
   const pendingTransfers = failed ? 0 : summary?.transfers ?? 0
   const pathname = usePathname()
@@ -84,7 +87,7 @@ export function AppSidebar({ user, account, accounts }: Props) {
   }
 
   function navigation(items: typeof NAV) {
-    return items.map(({ href, label, icon: Icon }) => (
+    return items.filter(item => visible(item.href)).map(({ href, label, icon: Icon }) => (
       <Link key={href} href={href} title={label} aria-label={label}
         aria-current={isActive(href) ? 'page' : undefined} className="sidebar-link sb-row">
         <Icon {...iconProps} />
@@ -106,11 +109,11 @@ export function AppSidebar({ user, account, accounts }: Props) {
       </Link>
       <nav aria-label="主导航" className="sidebar-nav">
         {navigation(NAV)}
-        <h2 className="sb-hide">人员与证件</h2>
+        {PEOPLE_NAV.some(item => visible(item.href)) && <h2 className="sb-hide">人员与证件</h2>}
         {navigation(PEOPLE_NAV)}
-        <h2 className="sb-hide">业务协作</h2>
+        {BUSINESS_NAV.some(item => visible(item.href)) && <h2 className="sb-hide">业务协作</h2>}
         {navigation(BUSINESS_NAV)}
-        <h2 className="sb-hide">系统与数据</h2>
+        {[...DATA_NAV, ...ADMIN_NAV].some(item => visible(item.href)) && <h2 className="sb-hide">系统与数据</h2>}
         {navigation(DATA_NAV)}
         {user.role === 'super_admin' && navigation(ADMIN_NAV)}
       </nav>

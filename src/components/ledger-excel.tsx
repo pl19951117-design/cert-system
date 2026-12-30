@@ -1,4 +1,6 @@
 'use client'
+
+import { useAccess } from '@/components/access-provider'
 import { ActionMenu } from '@/components/action-menu'
 import { useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
@@ -8,6 +10,9 @@ import { downloadLedgerTemplate } from '@/lib/ledger-template'
 import { apiFetch } from '@/lib/api'
 import { toast } from '@/components/toast'
 export function LedgerExcel({ kind, rows, canWrite, onChanged, year, exportData }: { year?: number; exportData?: () => void; kind: ExcelKind; rows: Record<string, unknown>[]; canWrite: boolean; onChanged: () => void }) {
+  const { can } = useAccess()
+  const moduleKey = kind === 'safety-inspections' ? 'safety' : kind === 'legal-cases' ? 'legal' : 'exams'
+  const canImport = canWrite && can(moduleKey, kind === 'education' ? 'edit' : 'create')
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const name = { 'safety-inspections':'安全检查', 'legal-cases':'法务案件', exams:'考试报名', education:'继续教育' }[kind]
@@ -29,9 +34,9 @@ export function LedgerExcel({ kind, rows, canWrite, onChanged, year, exportData 
   return <>
     <ActionMenu label="数据工具">
     <button type="button" className="btn-secondary" onClick={() => void downloadLedgerTemplate(kind, name).catch(() => toast('生成模板失败，请重试','error'))}>下载模板</button>
-    <button type="button" className="btn-secondary" onClick={exportData ?? (() => XLSX.writeFile(ledgerWorkbook(kind, rows), `${name}台账.xlsx`))}>导出数据</button>
-    {canWrite && <button type="button" className="btn-secondary" disabled={busy} onClick={() => input.current?.click()}>{busy ? '导入中…' : '导入数据'}</button>}
+    {can(moduleKey, 'export') && <button type="button" className="btn-secondary" onClick={exportData ?? (() => XLSX.writeFile(ledgerWorkbook(kind, rows), `${name}台账.xlsx`))}>导出数据</button>}
+    {canImport && <button type="button" className="btn-secondary" disabled={busy} onClick={() => input.current?.click()}>{busy ? '导入中…' : '导入数据'}</button>}
     </ActionMenu>
-    {canWrite && <input ref={input} type="file" accept=".xlsx,.xls" className="hidden" aria-label="导入台账" onChange={e => { const file = e.target.files?.[0]; if (file) void upload(file) }} />}
+    {canImport && <input ref={input} type="file" accept=".xlsx,.xls" className="hidden" aria-label="导入台账" onChange={e => { const file = e.target.files?.[0]; if (file) void upload(file) }} />}
   </>
 }

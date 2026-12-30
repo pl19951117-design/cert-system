@@ -28,8 +28,9 @@ export async function parseBusinessFile(req: NextRequest, groups: readonly { cat
   return { category, fileName, mimeType, fileSize: file.size, fileData: Buffer.from(await file.arrayBuffer()) }
 }
 
-export function businessFileResponse(req: NextRequest, report: { fileName: string; mimeType: string; fileData: Uint8Array }) {
-  const inline = req.nextUrl.searchParams.get('inline') === '1' && /^(application\/pdf|image\/|text\/plain)/.test(report.mimeType)
+export function businessFileResponse(req: NextRequest, report: { fileName: string; mimeType: string; fileData: Uint8Array }, allowDownload: boolean) {
+  const inline = req.nextUrl.searchParams.get('inline') === '1' && /^(application\/pdf|image\/(png|jpeg|gif|webp|bmp)|text\/plain)(;|$)/.test(report.mimeType)
+  if (!inline && !allowDownload) throw httpErrors.forbidden('无附件下载权限')
   return new NextResponse(new Uint8Array(report.fileData), { headers: {
     'Content-Type': report.mimeType,
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(report.fileName)}`,

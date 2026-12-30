@@ -1,228 +1,186 @@
 'use client'
 
-import { AlignedTable } from '@/components/aligned-table'
-import { useEffect, useState } from 'react'
-import { apiFetch, getJSON } from '@/lib/api'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Plus, RefreshCw } from 'lucide-react'
+import { apiFetch } from '@/lib/api'
+import { MODULES, MODULE_LABELS } from '@/lib/access'
 import { toast } from '@/components/toast'
 import { Modal } from '@/components/Modal'
+import { UserEditor, roles, type User, type Account } from './UserEditor'
+import './user-management.css'
 
-type User = {
-  id: number
-  username: string
-  displayName: string
-  role: string
-  isActive: boolean
-  createdAt: string
-  lockoutUntil: string | null
-}
+type Command = 'reset' | 'disable' | 'enable' | 'delete'
+const commands = { reset: '重置密码', disable: '停用用户', enable: '启用用户', delete: '删除用户' }
+type Target = { user: User; command: Command }
+type Props = { currentUserId: number; accounts: Account[] }
 
-const ROLE_LABEL: Record<string, string> = {
-  super_admin: '超级管理员',
-  editor: '编辑员',
-  viewer: '查看员',
-}
-const ROLE_OPTIONS = [
-  { value: 'viewer', label: '查看员（业务只读，可共享自己的文件）' },
-  { value: 'editor', label: '编辑员（可增删改）' },
-  { value: 'super_admin', label: '超级管理员（含系统管理）' },
-]
-
-export function UserManagement({ currentUserId }: { currentUserId: number }) {
-  const [users, setUsers] = useState<User[]>([])
-  const [loading, setLoading] = useState(true)
-  const [showAdd, setShowAdd] = useState(false)
-  const [form, setForm] = useState({ username: '', displayName: '', password: '', role: 'editor' })
-  const [addErr, setAddErr] = useState('')
+function UpdateDialog({ user, command, onClose, onSaved }: Target & { onClose: () => void; onSaved: () => void }) {
+  const [password, setPassword] = useState('')
   const [saving, setSaving] = useState(false)
-  const [resetFor, setResetFor] = useState<User | null>(null)
-  const [newPwd, setNewPwd] = useState('')
-  const [confirmDel, setConfirmDel] = useState<number | null>(null)
-
-  function load() {
-    return getJSON<User[]>('/api/admin/users')
-      .then(setUsers)
-      .catch(() => { /* apiFetch 已提示 */ })
-      .finally(() => setLoading(false))
-  }
-  useEffect(() => { load() }, [])
-
-  async function createUser(e: React.FormEvent) {
-    e.preventDefault()
-    setAddErr('')
-    if (form.username.trim().length < 3) { setAddErr('用户名至少 3 个字符'); return }
-    if (form.password.length < 8) { setAddErr('密码至少 8 个字符'); return }
+  const [error, setError] = useState('')
+  const close = () => { if (!saving) onClose() }
+  const danger = command === 'delete' || command === 'disable'
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (saving) return
     setSaving(true)
+    setError('')
     try {
-      await apiFetch('/api/admin/users', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form),
+      const url = '/api/admin/users/' + user.id
+      const change = command === 'reset' ? { password } : { isActive: command === 'enable' }
+      if (command === 'delete') await apiFetch(url + '?revision=' + user.revision, { method: 'DELETE' })
+      else await apiFetch(url, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...change, revision: user.revision }),
       })
-    } catch (e) {
-      setAddErr(e instanceof Error ? e.message : '创建失败')
-      return
-    } finally { setSaving(false) }
-    toast('已创建用户', 'success')
-    setShowAdd(false); setForm({ username: '', displayName: '', password: '', role: 'editor' })
-    load()
+      toast('已' + commands[command], 'success')
+      onSaved()
+    } catch (e) { setError(e instanceof Error ? e.message : '保存失败，请重试') }
+    finally { setSaving(false) }
   }
-
-  async function updateUser(u: User, patch: Record<string, unknown>, okMsg: string) {
-    try {
-      await apiFetch(`/api/admin/users/${u.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
-      })
-      toast(okMsg, 'success')
-      load()
-    } catch { /* toast 已弹 */ }
-  }
-
-  async function resetPassword(e: React.FormEvent) {
-    e.preventDefault()
-    if (!resetFor) return
-    if (newPwd.length < 8) { toast('新密码至少 8 个字符', 'error'); return }
-    setSaving(true)
-    try {
-      await apiFetch(`/api/admin/users/${resetFor.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: newPwd }),
-      })
-      toast(`已重置 ${resetFor.username} 的密码`, 'success')
-      setResetFor(null); setNewPwd('')
-    } catch { /* toast 已弹 */ }
-    setSaving(false)
-  }
-
-  async function deleteUser(id: number) {
-    try {
-      await apiFetch(`/api/admin/users/${id}`, { method: 'DELETE' })
-      toast('已删除用户', 'success')
-      setConfirmDel(null); load()
-    } catch { /* toast 已弹 */ }
-  }
-
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">系统用户</div>
-          <p className="text-xs text-slate-400 mt-1">为每位同事创建独立账号并分配角色；密码请让本人首次登录后自行修改。</p>
-        </div>
-        <button onClick={() => { setShowAdd(true); setAddErr('') }} className="btn-primary !py-2 !px-4 !text-sm">+ 新建用户</button>
+  return <Modal title={commands[command]} size="sm" onClose={close}>
+    <form className="user-editor" onSubmit={submit}>
+      <div className="user-confirm">
+        <strong>{user.displayName}（{user.username}）</strong>
+        {command === 'delete' && <p>删除后无法恢复此账号。若同事暂时无需登录，可选择停用。</p>}
+        {command === 'disable' && <p>停用后，当前登录将失效。账号和权限设置保留。</p>}
+        {command === 'enable' && <p>恢复登录后，该用户将继续使用原有权限。</p>}
+        {command === 'reset' && <>
+          <label>新密码
+            <input className="input-refined" name="password" type="password" value={password}
+              onChange={e => setPassword(e.target.value)} minLength={8} maxLength={100} required
+              placeholder="至少 8 个字符" autoComplete="new-password" />
+          </label>
+          <p>重置会解除账号锁定，所有设备需重新登录。</p>
+        </>}
       </div>
+      <footer>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button type="button" className="btn-secondary" onClick={close} disabled={saving}>取消</button>
+        <button type="submit" disabled={saving} className={'btn-primary' + (danger ? ' user-danger' : '')}>
+          {saving ? '处理中…' : '确认' + commands[command]}
+        </button>
+      </footer>
+    </form>
+  </Modal>
+}
 
-      {loading ? (
-        <div className="text-sm text-slate-400 py-10 text-center">加载中…</div>
-      ) : (
-        <div className="card-elevated overflow-hidden">
-          <AlignedTable columns={['用户名','显示名称','角色','状态','创建时间','操作']} className="w-full table-premium">
-            <thead>
-              <tr>{['用户名', '显示名称', '角色', '状态', '创建时间', '操作'].map(h => <th key={h}>{h}</th>)}</tr>
-            </thead>
-            <tbody>
-              {users.map(u => {
-                const isSelf = u.id === currentUserId
-                const locked = u.lockoutUntil && new Date(u.lockoutUntil) > new Date()
-                return (
-                  <tr key={u.id} className={!u.isActive ? 'opacity-50' : ''}>
-                    <td className="font-mono text-xs font-semibold text-slate-700">
-                      {u.username}{isSelf && <span className="ml-1.5 text-[10px] text-gold-600">（我）</span>}
-                    </td>
-                    <td className="text-slate-700">{u.displayName}</td>
-                    <td>
-                      <select
-                        value={u.role}
-                        disabled={isSelf}
-                        onChange={e => updateUser(u, { role: e.target.value }, '已更新角色')}
-                        className={`text-xs rounded-md border px-2 py-1 bg-white ${isSelf ? 'text-slate-400 border-slate-100 cursor-not-allowed' : 'text-slate-700 border-slate-200'}`}
-                        title={isSelf ? '不能修改自己的角色' : ''}
-                      >
-                        {ROLE_OPTIONS.map(o => <option key={o.value} value={o.value}>{ROLE_LABEL[o.value]}</option>)}
-                      </select>
-                    </td>
-                    <td>
-                      {locked ? (
-                        <span className="badge badge-orange">已锁定</span>
-                      ) : u.isActive ? (
-                        <span className="badge badge-green">正常</span>
-                      ) : (
-                        <span className="badge badge-slate">已停用</span>
-                      )}
-                    </td>
-                    <td className="text-xs text-slate-400">{u.createdAt.slice(0, 10)}</td>
-                    <td>
-                      <div className="flex items-center gap-3">
-                        <button onClick={() => { setResetFor(u); setNewPwd('') }} className="text-xs text-navy-600 hover:text-navy-800 font-medium">重置密码</button>
-                        {!isSelf && (
-                          u.isActive
-                            ? <button onClick={() => updateUser(u, { isActive: false }, '已停用')} className="text-xs text-slate-400 hover:text-orange-500">停用</button>
-                            : <button onClick={() => updateUser(u, { isActive: true }, '已启用')} className="text-xs text-emerald-600 hover:text-emerald-700 font-medium">启用</button>
-                        )}
-                        {!isSelf && (
-                          confirmDel === u.id ? (
-                            <span className="flex items-center gap-2">
-                              <button onClick={() => deleteUser(u.id)} className="text-xs text-red-500 font-semibold">确认</button>
-                              <button onClick={() => setConfirmDel(null)} className="text-xs text-slate-400">取消</button>
-                            </span>
-                          ) : (
-                            <button onClick={() => setConfirmDel(u.id)} className="text-xs text-slate-400 hover:text-red-500">删除</button>
-                          )
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </AlignedTable>
-        </div>
-      )}
+export function UserManagement({ currentUserId, accounts }: Props) {
+  const [users, setUsers] = useState<User[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [editor, setEditor] = useState<User | 'new' | null>(null)
+  const [target, setTarget] = useState<Target | null>(null)
+  const [query, setQuery] = useState('')
+  const [onlyOnline, setOnlyOnline] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  const load = useCallback(() => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
+    return fetch('/api/admin/users', { cache: 'no-store', signal })
+      .then(async response => {
+        if (!response.ok) {
+          if (!signal.aborted && [401, 403].includes(response.status)) setUsers(null)
+          throw new Error('用户列表更新失败')
+        }
+        const rows: User[] = await response.json()
+        if (!signal.aborted) {
+          setUsers(rows)
+          setFailed(false)
+        }
+      })
+      .catch(() => { if (!signal.aborted) setFailed(true) })
+  }, [])
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) void load() }
+    void load()
+    const timer = window.setInterval(refresh, 60_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      request.current?.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [load])
 
-      {/* 新建用户 */}
-      {showAdd && (
-        <Modal onClose={() => setShowAdd(false)} title="新建用户" size="md">
-          <form onSubmit={createUser} className="p-6 space-y-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">用户名 <span className="text-red-400">*</span></label>
-              <input value={form.username} onChange={e => setForm(p => ({ ...p, username: e.target.value }))}
-                placeholder="登录用（字母/数字/下划线，至少 3 位）" className="input-refined" autoComplete="off" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">显示名称 <span className="text-red-400">*</span></label>
-              <input value={form.displayName} onChange={e => setForm(p => ({ ...p, displayName: e.target.value }))}
-                placeholder="如：张三" className="input-refined" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">初始密码 <span className="text-red-400">*</span></label>
-              <input value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
-                placeholder="至少 8 个字符" className="input-refined" autoComplete="new-password" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">角色</label>
-              <select value={form.role} onChange={e => setForm(p => ({ ...p, role: e.target.value }))} className="input-refined">
-                {ROLE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </div>
-            {addErr && <div className="text-xs text-red-500 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{addErr}</div>}
-            <div className="flex gap-3 pt-1">
-              <button type="button" onClick={() => setShowAdd(false)} className="btn-secondary flex-1">取消</button>
-              <button type="submit" disabled={saving} className="btn-primary flex-1">{saving ? '创建中…' : '创建用户'}</button>
-            </div>
-          </form>
-        </Modal>
-      )}
+  const word = query.trim().toLowerCase()
+  const visible = users?.filter(u => (!onlyOnline || u.online) &&
+    (u.username.toLowerCase().includes(word) || u.displayName.toLowerCase().includes(word)))
+  const open = (user: User, command: Command) => setTarget({ user, command })
+  const saved = () => {
+    setTarget(null)
+    setEditor(null)
+    void load()
+  }
 
-      {/* 重置密码 */}
-      {resetFor && (
-        <Modal onClose={() => setResetFor(null)} title={`重置密码 · ${resetFor.username}`} size="sm">
-          <form onSubmit={resetPassword} className="p-6 space-y-3">
-            <p className="text-xs text-slate-500">为 <span className="font-semibold text-slate-700">{resetFor.displayName}</span> 设置一个新密码，请线下告知本人并让其登录后自行修改。</p>
-            <input value={newPwd} onChange={e => setNewPwd(e.target.value)} placeholder="新密码（至少 8 个字符）"
-              className="input-refined" autoComplete="new-password" />
-            <div className="flex gap-3 pt-1">
-              <button type="button" onClick={() => setResetFor(null)} className="btn-secondary flex-1">取消</button>
-              <button type="submit" disabled={saving} className="btn-primary flex-1">{saving ? '重置中…' : '确认重置'}</button>
-            </div>
-          </form>
-        </Modal>
-      )}
-    </div>
-  )
+  return <section className="user-management" aria-label="用户管理">
+    <header className="user-toolbar">
+      <div className="segmented" role="group" aria-label="用户在线状态">
+        <button type="button" aria-pressed={!onlyOnline} onClick={() => setOnlyOnline(false)}>全部 {users?.length ?? '—'}</button>
+        <button type="button" data-online-users aria-pressed={onlyOnline} onClick={() => setOnlyOnline(true)}>
+          在线 {users?.filter(u => u.online).length ?? '—'}
+        </button>
+      </div>
+      <input type="search" className="input-refined" aria-label="搜索用户名或姓名" value={query}
+        placeholder="用户名或姓名" onChange={event => setQuery(event.target.value)} />
+      <button className="btn-secondary" onClick={() => void load()}><RefreshCw size={15} aria-hidden />刷新</button>
+      <button data-add-user className="btn-primary" onClick={() => setEditor('new')}><Plus size={16} aria-hidden />新建用户</button>
+    </header>
+    <p className={failed ? 'form-error' : 'user-note'} role="status">
+      {failed ? '用户列表更新失败，请点击刷新后重试。' : '近 3 分钟内连接过系统的用户显示为在线。每分钟自动更新。'}
+    </p>
+    {!visible ? (!failed && <p className="user-empty">正在读取用户…</p>) :
+      <div className="user-table card-elevated" role="region" aria-label="用户列表" tabIndex={0}>
+        <table className="table-premium">
+          <thead>
+            <tr>{['用户 / 登录名', '角色 / 权限', '账套范围', '状态 / 最近在线', '操作'].map(h => <th key={h} scope="col">{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {visible.map(user => {
+              const self = user.id === currentUserId
+              const { accounts: ids, grants, maskId } = user.accessPolicy
+              const locked = !!user.lockoutUntil && new Date(user.lockoutUntil) > new Date()
+              const state = !user.isActive ? '已停用' : locked ? '已锁定' : user.online ? '在线' : '离线'
+              const modules = MODULES.filter(key => grants[key].includes('view'))
+              const seen = user.lastSeenAt && new Date(user.lastSeenAt).toLocaleString('zh-CN', {
+                month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+              })
+              return <tr key={user.id} data-user-id={user.id}>
+                <td><strong>{user.displayName}{self && '（我）'}</strong>
+                  <small title={'创建于 ' + user.createdAt.slice(0, 10)}>{user.username}</small>
+                </td>
+                <td>{roles[user.role]}
+                  <small title={modules.map(k => MODULE_LABELS[k]).join('、')}>
+                    {modules.length} 个模块{maskId && ' · 已脱敏'}
+                  </small>
+                </td>
+                <td title={ids?.join('、')}>
+                  {ids === null ? '全部账套' : !ids.length ? '未授权' : ids[0]}
+                  {ids && ids.length > 1 && <small>共 {ids.length} 个账套</small>}
+                </td>
+                <td>
+                  <span className="user-state" data-state={state}>{state}</span>
+                  <small title={user.lastSeenAt ? new Date(user.lastSeenAt).toLocaleString('zh-CN') : undefined}>{seen || '—'}</small>
+                </td>
+                <td><div className="user-actions">
+                  <button type="button" data-edit-access onClick={() => setEditor(user)}>权限设置</button>
+                  <button type="button" onClick={() => open(user, 'reset')}>重置密码</button>
+                  {!self && <>
+                    <button type="button" onClick={() => open(user, user.isActive ? 'disable' : 'enable')}>
+                      {user.isActive ? '停用' : '启用'}
+                    </button>
+                    <button type="button" className="user-delete" onClick={() => open(user, 'delete')}>删除</button>
+                  </>}
+                </div></td>
+              </tr>
+            })}
+            {!visible.length && <tr><td colSpan={5} className="user-empty">没有符合条件的用户</td></tr>}
+          </tbody>
+        </table>
+      </div>}
+    {editor && <UserEditor accounts={accounts} user={editor === 'new' ? null : editor} currentUserId={currentUserId}
+      onClose={() => setEditor(null)} onSaved={saved} />}
+    {target && <UpdateDialog {...target} onClose={() => setTarget(null)} onSaved={saved} />}
+  </section>
 }

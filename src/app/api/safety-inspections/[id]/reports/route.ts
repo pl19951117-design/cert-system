@@ -1,3 +1,4 @@
+import { canAccess } from '@/lib/access'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { route, WRITER_ROLES } from '@/server/handler'
@@ -16,14 +17,14 @@ export const POST = route<{ id: string }>({ roles: WRITER_ROLES }, async ({ req,
   return created(report)
 })
 
-export const GET = route<{ id: string }>({}, async ({ req, params, accountId }) => {
+export const GET = route<{ id: string }>({}, async ({ req, params, accountId, session }) => {
   const inspectionId = parseId(params.id)
   const reportId = parseId(req.nextUrl.searchParams.get('report') || '', '报告编号')
   const report = await prisma.safetyReport.findFirst({ where: {
     id: reportId, inspectionId, inspection: { accountId },
   } })
   if (!report) throw httpErrors.notFound('报告不存在')
-  return businessFileResponse(req, report)
+  return businessFileResponse(req, report, canAccess(session, 'safety', 'export'))
 })
 
 export const DELETE = route<{ id: string }>({ roles: WRITER_ROLES }, async ({ req, params, accountId }) => {

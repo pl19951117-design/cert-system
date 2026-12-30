@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -36,13 +37,14 @@ const FIELDS = [
   { key: 'note', label: '备注', placeholder: '如：等新证下来 / 6月底离场', col: 2 },
 ] as const
 
-function PlanFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, saving, options }: {
+function PlanFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, saving, options, masked }: {
   title: string; submitLabel: string
   form: Record<string, string>
   setForm: React.Dispatch<React.SetStateAction<Record<string, string>>>
   onSubmit: (e: React.FormEvent) => void
   onClose: () => void
   saving: boolean
+  masked?: boolean
   /** 已有建制/负责人，自动补全 —— 与人员表保持一致的写法才能正确归类 */
   options: { orgs: string[]; managers: string[] }
 }) {
@@ -81,10 +83,12 @@ function PlanFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, s
             const listId = f.key === 'orgName' ? 'tp-orgs' : f.key === 'manager' ? 'tp-mgrs' : undefined
             return (
               <div key={f.key} className={'col' in f && f.col === 2 ? 'col-span-2' : ''}>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                <label htmlFor={'transfer-' + f.key} className="block text-xs font-semibold text-slate-600 mb-1">
                   {f.label}{'required' in f && f.required && <span className="text-red-400 ml-0.5">*</span>}
                 </label>
                 <input
+                  id={'transfer-' + f.key}
+                  disabled={masked && f.key === 'idCard'}
                   type={'type' in f ? f.type : 'text'}
                   value={form[f.key] || ''}
                   onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
@@ -115,6 +119,10 @@ function PlanFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, s
 
 export default function TransfersPage() {
   const router = useRouter()
+  const { can, policy } = useAccess()
+  const add = can('personnel', 'create')
+  const edit = can('personnel', 'edit')
+  const remove = can('personnel', 'delete')
   const [plans, setPlans] = useState<Plan[]>([])
   const [loading, setLoading] = useState(true)
   const query = useSearchParams()
@@ -150,12 +158,15 @@ export default function TransfersPage() {
       .catch(() => { /* 补全不可用不影响主流程 */ })
   }
 
-  useEffect(() => { load(); loadOptions() }, [])
+  useEffect(() => { load(); if (add || edit) loadOptions() }, [add, edit])
 
   const pending = useMemo(() => plans.filter(p => p.status === 'pending'), [plans])
   const overduePlans = useMemo(() => pending.filter(p => isOverdueTransfer(p, today)), [pending, today])
   const rows = tab === 'overdue' ? overduePlans : tab === 'pending' ? pending : plans.filter(p => p.status === 'done')
   const pendingCount = pending.length
+  const actions = edit || remove || (tab !== 'done' && add)
+  const headings = ['方向', '姓名', '归属建制', '负责人', '证件类别', '计划日期', '备注',
+    ...(tab === 'done' ? ['完成时间'] : []), ...(actions ? ['操作'] : [])]
 
   async function addPlan(e: React.FormEvent) {
     e.preventDefault()
@@ -189,7 +200,7 @@ export default function TransfersPage() {
     setSaving(true)
     try {
       await apiFetch(`/api/transfer-plans/${editing.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(editForm),
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...editForm, idCard: policy.maskId ? undefined : editForm.idCard, expected: editing }),
       })
       toast('已保存', 'success')
       setEditing(null)
@@ -201,7 +212,7 @@ export default function TransfersPage() {
   async function setStatus(p: Plan, status: 'pending' | 'done') {
     try {
       await apiFetch(`/api/transfer-plans/${p.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }),
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, expected: p }),
       })
       toast(status === 'done' ? '已标记完成' : '已重新打开', 'success')
       await load()
@@ -209,9 +220,11 @@ export default function TransfersPage() {
     } catch { /* toast 已弹 */ }
   }
 
-  async function deletePlan(id: number) {
+  async function deletePlan(plan: Plan) {
     try {
-      await apiFetch(`/api/transfer-plans/${id}`, { method: 'DELETE' })
+      await apiFetch(`/api/transfer-plans/${plan.id}`, {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected: plan }),
+      })
       toast('已删除', 'success')
       setConfirmDel(null)
       await load()
@@ -225,7 +238,7 @@ export default function TransfersPage() {
       const q = new URLSearchParams({ add: '1', name: p.name })
       if (p.orgName) q.set('orgName', p.orgName)
       if (p.manager) q.set('manager', p.manager)
-      if (p.idCard) q.set('idCard', p.idCard)
+      if (p.idCard && !policy.maskId) q.set('idCard', p.idCard)
       router.push(`/personnel?${q.toString()}`)
     } else {
       router.push(`/personnel?search=${encodeURIComponent(p.name)}`)
@@ -242,10 +255,10 @@ export default function TransfersPage() {
             待办 {pendingCount} 条 · 登记计划转入/转出的人员，防止遗忘
           </p>
         </div>
-        <button onClick={() => { setShowAdd(true); setForm({ direction: 'in' }) }}
+        {add && <button onClick={() => { setShowAdd(true); setForm({ direction: 'in' }) }}
           className="btn-primary self-center !py-2 !px-4 !text-sm">
           + 新增登记
-        </button>
+        </button>}
       </div>
 
       <div className="filter-bar !p-1 w-fit !mb-5 flex flex-wrap items-center gap-1" role="group" aria-label="办理状态">
@@ -273,7 +286,7 @@ export default function TransfersPage() {
           <div className="text-sm font-semibold text-slate-600">
             {tab === 'overdue' ? '暂无超期登记' : tab === 'pending' ? '暂无待办登记' : '暂无已完成记录'}
           </div>
-          {tab === 'pending' && (
+          {add && tab === 'pending' && (
             <button onClick={() => { setShowAdd(true); setForm({ direction: 'in' }) }}
               className="mt-3 text-xs text-navy-600 hover:text-navy-800 font-semibold">
               + 登记第一条
@@ -282,10 +295,10 @@ export default function TransfersPage() {
         </div>
       ) : (
         <div className="card-elevated overflow-x-auto">
-          <AlignedTable columns={['方向','姓名','归属建制','负责人','证件类别','计划日期','备注', ...(tab === 'done' ? ['完成时间'] : []), '操作']} className="w-full table-premium">
+          <AlignedTable columns={headings} className="w-full table-premium">
             <thead>
               <tr>
-                {['方向','姓名','归属建制','负责人','证件类别','计划日期','备注', tab === 'done' ? '完成时间' : '', '操作'].filter(Boolean).map(h => (
+                {headings.map(h => (
                   <th key={h}>{h}</th>
                 ))}
               </tr>
@@ -311,29 +324,29 @@ export default function TransfersPage() {
                     {tab === 'done' && (
                       <td className="text-xs text-slate-400">{p.completedAt ? p.completedAt.slice(0, 10) : '—'}</td>
                     )}
-                    <td>
+                    {actions && <td>
                       <div className="flex items-center gap-3">
                         {p.status === 'pending' ? (
                           <>
-                            <button onClick={() => goHandle(p)} className="text-xs text-navy-600 hover:text-navy-800 font-semibold">
+                            {(p.direction === 'in' ? add : edit || remove) && <button onClick={() => goHandle(p)} className="text-xs text-navy-600 hover:text-navy-800 font-semibold">
                               {p.direction === 'in' ? '去添加' : '去处理'}
-                            </button>
-                            <button onClick={() => setStatus(p, 'done')} className="text-xs text-emerald-600 hover:text-emerald-700 font-medium">完成</button>
-                            <button onClick={() => startEdit(p)} className="text-xs text-slate-400 hover:text-slate-600">编辑</button>
+                            </button>}
+                            {edit && <button onClick={() => setStatus(p, 'done')} className="text-xs text-emerald-600 hover:text-emerald-700 font-medium">完成</button>}
+                            {edit && <button onClick={() => startEdit(p)} className="text-xs text-slate-400 hover:text-slate-600">编辑</button>}
                           </>
                         ) : (
-                          <button onClick={() => setStatus(p, 'pending')} className="text-xs text-slate-400 hover:text-navy-700">重新打开</button>
+                          edit && <button onClick={() => setStatus(p, 'pending')} className="text-xs text-slate-400 hover:text-navy-700">重新打开</button>
                         )}
-                        {confirmDel === p.id ? (
+                        {remove && (confirmDel === p.id ? (
                           <span className="flex items-center gap-2">
-                            <button onClick={() => deletePlan(p.id)} className="text-xs text-red-500 font-semibold">确认</button>
+                            <button onClick={() => deletePlan(p)} className="text-xs text-red-500 font-semibold">确认</button>
                             <button onClick={() => setConfirmDel(null)} className="text-xs text-slate-400">取消</button>
                           </span>
                         ) : (
                           <button onClick={() => setConfirmDel(p.id)} className="text-xs text-slate-400 hover:text-red-500">删除</button>
-                        )}
+                        ))}
                       </div>
-                    </td>
+                    </td>}
                   </tr>
                 )
               })}
@@ -342,13 +355,13 @@ export default function TransfersPage() {
         </div>
       )}
 
-      {showAdd && (
+      {add && showAdd && (
         <PlanFormModal title="新增登记" submitLabel="确认登记" form={form} setForm={setForm}
           onSubmit={addPlan} onClose={() => setShowAdd(false)} saving={saving} options={options} />
       )}
-      {editing && (
+      {edit && editing && (
         <PlanFormModal title="编辑登记" submitLabel="保存修改" form={editForm} setForm={setEditForm}
-          onSubmit={saveEdit} onClose={() => setEditing(null)} saving={saving} options={options} />
+          masked={policy.maskId} onSubmit={saveEdit} onClose={() => setEditing(null)} saving={saving} options={options} />
       )}
     </div>
   )

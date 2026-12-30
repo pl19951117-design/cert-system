@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 // 继续教育：按年度列出有效期到期的证件，登记是否已参加继续教育，可导出 Excel。
 // 排列与人员库一致：按建制分组（可折叠），组内沿用人员库「建制 → 负责人 → 姓名」的顺序。
 
@@ -145,7 +147,8 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
   const [data, setData] = useState<{ year: number; rows: EduRow[] } | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [failedYear, setFailedYear] = useState<number | null>(null)
-  const [canEdit, setCanEdit] = useState(false)
+  const { can } = useAccess()
+  const canEdit = can('exams', 'edit')
   const [fields, setFields] = useState(EMPTY_EDU_FILTER)
   const filter = useMemo(() => ({ ...fields, status }), [fields, status])
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -160,12 +163,6 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
       .catch(() => { if (alive) { setData({ year, rows: [] }); setFailedYear(year) } })
     return () => { alive = false }
   }, [year, reloadKey])
-
-  useEffect(() => {
-    fetch('/api/auth/me').then(r => (r.ok ? r.json() : null))
-      .then(me => setCanEdit(me?.role === 'editor' || me?.role === 'super_admin'))
-      .catch(() => setCanEdit(false))
-  }, [])
 
   const loading = data?.year !== year
   const loadError = failedYear === year
@@ -451,7 +448,7 @@ function EducationList({ year, status }: { year: number; status: EduFilter['stat
                         <td className="text-slate-400 text-xs text-center tabular-nums">{i + 1}</td>
                         <td className="text-xs">{r.manager || '—'}</td>
                         <td className="font-medium text-slate-800">
-                          <Link href={`/personnel?open=${r.personId}`} className="hover:text-navy-700 hover:underline" title="查看人员详情">{r.name}</Link>
+                          {can('personnel') ? <Link href={`/personnel?open=${r.personId}`} className="hover:text-navy-700 hover:underline" title="查看人员详情">{r.name}</Link> : r.name}
                         </td>
                         <td className="text-xs text-slate-500">{r.idCard || '—'}</td>
                         <td className="text-xs font-semibold text-slate-700">{r.certType || '—'}</td>

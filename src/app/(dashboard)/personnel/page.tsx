@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 // 人员证件管理 — 编排层
 // 关注点分布：
 //   - 领域/派生数据 → @/lib/personnel/{types,precompute,filter,exporter,api}
@@ -76,8 +77,8 @@ const PAGE_SIZE = 50
 // 分组视图：数据量超过这个行数且没有筛选时，默认把各建制收起（先看全局，再按需展开）
 const AUTO_COLLAPSE_ROWS = 200
 
-function tableColumns(grouped: boolean, details: boolean) {
-  return ['选择', '序号', '姓名', '证件类别', '证件编号', '有效期', '证书状态',
+function tableColumns(grouped: boolean, details: boolean, selectable: boolean) {
+  return [...(selectable ? ['选择'] : []), '序号', '姓名', '证件类别', '证件编号', '有效期', '证书状态',
     ...(grouped ? [] : ['归属建制']), '负责人', '社保情况',
     ...(details ? ['人员状态', '身份证号', '年龄', '学历', '工程师'] : []), '操作']
 }
@@ -99,6 +100,14 @@ function getSavedViewMode(): ViewMode {
 const getServerViewMode = (): ViewMode => 'grouped'
 
 export default function PersonnelPage() {
+  const { can, policy } = useAccess()
+  const canEdit = can('personnel', 'edit')
+  const canCreate = can('personnel', 'create')
+  const canDelete = can('personnel', 'delete')
+  const canExport = can('personnel', 'export')
+  const canImport = !policy.maskId && (canEdit || canCreate)
+  const canRoster = canExport && !policy.maskId && (policy.accounts === null || policy.accounts.length >= 3)
+  const canSelect = canEdit || canExport
   const searchParams = useSearchParams()
   // URL 指令只在本次挂载初始化时消费；清理 URL 不会清空已经填写的表单/筛选。
   const [initialCommand] = useState(() => {
@@ -107,7 +116,7 @@ export default function PersonnelPage() {
     if (add) {
       for (const key of ['name', 'orgName', 'manager', 'idCard'] as const) {
         const value = searchParams.get(key)
-        if (value) prefill[key] = value
+        if (value && !(key === 'idCard' && value.includes('*'))) prefill[key] = value
       }
     }
     const search = searchParams.get('search') || ''
@@ -129,7 +138,6 @@ export default function PersonnelPage() {
   const [importMsg, setImportMsg]           = useState('')
   const [savedKey, setSavedKey] = useState('')
   const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [canWrite, setCanWrite] = useState(false)
   const [pendingAction, setPendingAction] = useState<RowAction | null>(null)
   const [saving, setSaving] = useState(false)
   const [details, setDetails] = useState(false)
@@ -205,13 +213,12 @@ export default function PersonnelPage() {
     }
   }, [])
 
-  // 只读账号保留查询、打印和导出，写操作仍由服务端逐项校验。
+  // 常用筛选按账号和账套分别保存在本机。
   useEffect(() => {
     let active = true
-    getJSON<{ role: string; userId: number }>('/api/auth/me')
-      .then(({ role, userId }) => {
+    getJSON<{ userId: number }>('/api/auth/me')
+      .then(({ userId }) => {
         if (!active) return
-        setCanWrite(role === 'editor' || role === 'super_admin')
         const account = document.getElementById('main-content')?.dataset.account
         if (account) setSavedKey(filtersKey(userId, account))
       })
@@ -243,7 +250,7 @@ export default function PersonnelPage() {
 
   // === 派生数据（precompute → filter → page）===
   const maps = useMemo(() => buildPrecomputedMaps(people), [people])
-  const duplicates = useMemo(() => duplicateIds(people), [people])
+  const duplicates = useMemo(() => duplicateIds(people, !policy.maskId), [people, policy.maskId])
   const dropdowns = useMemo(() => buildDropdownOptions(people), [people])
 
   const filters: FilterState = useMemo(() => ({
@@ -256,7 +263,7 @@ export default function PersonnelPage() {
     [people, filters, maps],
   )
   const { filtered, flatRows, certStats, totalCerts } = view
-  const columns = tableColumns(viewMode === 'grouped', details)
+  const columns = tableColumns(viewMode === 'grouped', details, canSelect)
   const extraCount = [fEducation, fEngineer, fAge, fSocial, fEmployment].filter(Boolean).length
 
   const totalPages = Math.max(1, Math.ceil(flatRows.length / PAGE_SIZE))
@@ -309,14 +316,14 @@ export default function PersonnelPage() {
   const drawerPerson = drawerId !== null ? people.find(p => p.id === drawerId) ?? null : null
 
   async function confirmAction() {
-    if (!pendingAction || !canWrite || saving) return
+    if (!pendingAction || saving || !(pendingAction.action === '延期' ? canEdit : canDelete)) return
     const { action, row: { person, cert } } = pendingAction
     setSaving(true)
     try {
-      if (action === '删除人员') await personnelApi.remove(person.id)
+      if (action === '删除人员') await personnelApi.remove(person)
       else if (!cert) return
-      else if (action === '延期') await personnelApi.extendCert(person.id, cert.id)
-      else await personnelApi.deleteCert(person.id, cert.id)
+      else if (action === '延期') await personnelApi.extendCert(person.id, cert)
+      else await personnelApi.deleteCert(person.id, cert)
       toast(`已${action}`, 'success')
       setPendingAction(null)
       await load()
@@ -376,10 +383,10 @@ export default function PersonnelPage() {
     const st: CertStatusKey = c ? (maps.certStatusMap.get(c.id) ?? 'none') : 'none'
     return (
       <tr key={`${p.id}-${c?.id ?? 'no'}`} data-selected={drawerId === p.id || selected.has(p.id)}>
-        <td className="people-select">
+        {canSelect && <td className="people-select">
           <input type="checkbox" data-person-select={p.id} aria-label={`选择 ${p.name}（#${p.id}）`}
             checked={selected.has(p.id)} onChange={e => toggleSelection([p.id], e.target.checked)} />
-        </td>
+        </td>}
         <td className="people-seq">{seq}</td>
         <td>
           <button type="button" className="people-name" onClick={() => setDrawerId(p.id)}
@@ -403,11 +410,11 @@ export default function PersonnelPage() {
         </>}
         <td>
           <div className="people-actions">
-            {canWrite && <button onClick={() => setEditPerson(p)}>编辑</button>}
+            {canEdit && <button onClick={() => setEditPerson(p)}>编辑</button>}
             <Link href={`/personnel/${p.id}`}>个人档案</Link>
-            {canWrite && c && <button onClick={() => setPendingAction({ action: '延期', row })}
+            {canEdit && c && <button onClick={() => setPendingAction({ action: '延期', row })}
               disabled={!c.expiryDate} title={c.expiryDate ? '有效期延长三年' : '请先填写有效期'}>延期</button>}
-            {canWrite && <button className="people-remove" onClick={() => setPendingAction({ action: c ? '删除证件' : '删除人员', row })}>
+            {canDelete && <button className="people-remove" onClick={() => setPendingAction({ action: c ? '删除证件' : '删除人员', row })}>
               {c ? '删除证件' : '删除人员'}
             </button>}
           </div>
@@ -426,25 +433,23 @@ export default function PersonnelPage() {
         <div className="people-heading-tools">
           <ActionMenu label="数据工具" openHash="#personnel-import">
             <button onClick={downloadImportTemplate}><FileDown size={16} aria-hidden />下载模板</button>
-            {canWrite && <button onClick={() => fileRef.current?.click()} disabled={loading || loadError}><FileUp size={16} aria-hidden />导入数据</button>}
-            <button onClick={() => setShowRoster(true)}><Download size={16} aria-hidden />导出数据（三类人员名单）</button>
-            <button onClick={exportExcel} disabled={loading || loadError || flatRows.length === 0}><Download size={16} aria-hidden />导出当前筛选明细</button>
-            {canWrite && <button onClick={regroup} disabled={regrouping || loading || loadError || !people.length}
+            {canImport && <button onClick={() => fileRef.current?.click()} disabled={loading || loadError}><FileUp size={16} aria-hidden />导入数据</button>}
+            {canRoster && <button onClick={() => setShowRoster(true)}><Download size={16} aria-hidden />导出数据（三类人员名单）</button>}
+            {canExport && <button onClick={exportExcel} disabled={loading || loadError || flatRows.length === 0}><Download size={16} aria-hidden />导出当前筛选明细</button>}
+            {canEdit && <button onClick={regroup} disabled={regrouping || loading || loadError || !people.length}
               title="把同建制、同负责人的人员重新排到一起">
               <ListTree size={16} aria-hidden />{regrouping ? '整理中…' : '按建制归类（调整排序）'}
             </button>}
           </ActionMenu>
-          {canWrite && <>
-            <input ref={fileRef} id="personnel-import" type="file" accept=".xlsx,.xls" onChange={handleImport} className="hidden" />
-            <button onClick={() => setShowBulk(true)} disabled={loading || loadError || !people.length} className="btn-secondary">批量更新社保</button>
-            <button onClick={() => setShowAdd(true)} className="btn-primary">
-              <Plus size={16} strokeWidth={1.8} aria-hidden />添加人员
-            </button>
-          </>}
+          {canImport && <input ref={fileRef} id="personnel-import" type="file" accept=".xlsx,.xls" onChange={handleImport} className="hidden" />}
+          {canEdit && !policy.maskId && <button onClick={() => setShowBulk(true)} disabled={loading || loadError || !people.length} className="btn-secondary">批量更新社保</button>}
+          {canCreate && <button onClick={() => setShowAdd(true)} className="btn-primary">
+            <Plus size={16} strokeWidth={1.8} aria-hidden />添加人员
+          </button>}
         </div>
       </header>
       {importMsg && <p role="status" className="people-import-result">{importMsg}</p>}
-      {showRoster && <RosterExport onClose={() => setShowRoster(false)} />}
+      {canRoster && showRoster && <RosterExport onClose={() => setShowRoster(false)} />}
 
       <div className="people-sheet">
         <section className="people-filters" aria-label="筛选人员">
@@ -559,7 +564,7 @@ export default function PersonnelPage() {
         )}
 
         {selected.size > 0 && !loading && !loadError && <BatchActions
-          ids={[...selected]} canWrite={canWrite} options={dropdowns} clear={() => setSelected(new Set())} reload={load}
+          ids={[...selected]} canWrite={canEdit} canExport={canExport} options={dropdowns} clear={() => setSelected(new Set())} reload={load}
         />}
 
         {showStats && !loading && !loadError && totalCerts > 0 && (
@@ -611,11 +616,13 @@ export default function PersonnelPage() {
             {people.length === 0 ? '暂无人员' : '没有符合条件的人员'}
           </div>
           <div className="mt-3 flex items-center justify-center gap-3">
-            {people.length === 0 ? canWrite && (
+            {people.length === 0 ? canCreate && (
               <>
                 <button onClick={() => setShowAdd(true)} className="text-xs text-navy-600 hover:text-navy-800 font-semibold">+ 添加第一个人员</button>
-                <span className="text-slate-200">|</span>
-                <button onClick={() => fileRef.current?.click()} className="text-xs text-slate-400 hover:text-slate-600 font-medium">导入 Excel</button>
+                {canImport && <>
+                  <span className="text-slate-200">|</span>
+                  <button onClick={() => fileRef.current?.click()} className="text-xs text-slate-400 hover:text-slate-600 font-medium">导入 Excel</button>
+                </>}
               </>
             ) : (
               <button onClick={resetFilters} className="text-xs text-navy-600 hover:text-navy-800 font-semibold">清除所有筛选</button>
@@ -716,12 +723,12 @@ export default function PersonnelPage() {
           person={drawerPerson}
           maps={maps}
           onClose={() => setDrawerId(null)}
-          onEdit={canWrite ? setEditPerson : undefined}
+          onEdit={canEdit ? setEditPerson : undefined}
         />
       )}
 
       {/* 模态框：state 全部在 modal 内部，parent 只控开关 + 接收完成事件 */}
-      {canWrite && pendingAction && (
+      {pendingAction && (pendingAction.action === '延期' ? canEdit : canDelete) && (
         <Modal size="sm" title={`确认${pendingAction.action}`} onClose={() => { if (!saving) setPendingAction(null) }}>
           <div className="p-5 space-y-4">
             <p className="break-all">
@@ -740,7 +747,7 @@ export default function PersonnelPage() {
         </Modal>
       )}
 
-      {canWrite && showAdd && (
+      {canCreate && showAdd && (
         <AddPersonModal
           initial={addPrefill ?? undefined}
           options={{ orgs: dropdowns.orgs, managers: dropdowns.managers, engineers: dropdowns.engineers }}
@@ -749,7 +756,7 @@ export default function PersonnelPage() {
         />
       )}
 
-      {canWrite && editPerson && (
+      {canEdit && editPerson && (
         <EditPersonModal
           person={editPerson}
           options={{ orgs: dropdowns.orgs, managers: dropdowns.managers, engineers: dropdowns.engineers }}
@@ -758,7 +765,7 @@ export default function PersonnelPage() {
         />
       )}
 
-      {canWrite && importPreview && (
+      {canImport && importPreview && (
         <ImportPreviewModal
           preview={importPreview}
           onClose={() => setImportPreview(null)}
@@ -766,7 +773,7 @@ export default function PersonnelPage() {
         />
       )}
 
-      {canWrite && showBulk && (
+      {canEdit && !policy.maskId && showBulk && (
         <BulkSocialModal people={people}
           onClose={() => setShowBulk(false)}
           onSynced={load}

@@ -35,7 +35,7 @@ export function findDuplicates(people: DuplicatePerson[], input: DuplicateCheck)
   return [...warnings]
 }
 
-export function duplicateIds(people: DuplicatePerson[]) {
+export function duplicateIds(people: DuplicatePerson[], includeCards = true) {
   const matches = new Set<number>()
   const first = new Map<string, number>()
   function check(value: string | null, key: string, id: number) {
@@ -48,7 +48,7 @@ export function duplicateIds(people: DuplicatePerson[]) {
     } else first.set(key + number, id)
   }
   for (const person of people) {
-    check(person.idCard, 'id:', person.id)
+    if (includeCards) check(person.idCard, 'id:', person.id)
     for (const cert of person.certificates) check(cert.certNo, 'no:', person.id)
   }
   return matches

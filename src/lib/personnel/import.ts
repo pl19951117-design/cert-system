@@ -1,6 +1,7 @@
 import { isValidIdCard } from '@/lib/idcard'
 import { normalizedNumber } from './duplicates'
 import type { ImportRow } from './api'
+import type { Person } from './types'
 
 type SheetRow = Record<string, string | number | null>
 type PersonIdentity = { id: number; idCard: string | null }
@@ -33,7 +34,7 @@ export function matchImportPerson(row: SheetRow, existing: ReadonlyMap<string, n
 
 type PreviewPerson = PersonIdentity & { certificates?: { certNo: string | null }[] }
 
-export function buildImportPreview(rows: ImportRow[], people: readonly PreviewPerson[]) {
+export function buildImportPreview<T extends PreviewPerson>(rows: ImportRow[], people: readonly T[]) {
   const numbers = new Set<string>()
   for (const person of people) {
     for (const cert of person.certificates ?? []) {
@@ -43,6 +44,7 @@ export function buildImportPreview(rows: ImportRow[], people: readonly PreviewPe
   }
   const duplicateRows: number[] = []
   const existing = indexExistingPeople(people)
+  const matched = new Set<number>()
   const newCards = new Set<string>()
   const sample: { row: number; name: string; idCard: string; status: string; issue: string }[] = []
   let newCount = 0, existCount = 0, additionalCount = 0, invalidId = 0, noName = 0
@@ -56,6 +58,7 @@ export function buildImportPreview(rows: ImportRow[], people: readonly PreviewPe
     } else if (existingId === null) {
       throw new Error(`第 ${i + 2} 行身份证号对应多个人员，请先核对`)
     } else if (existingId !== undefined) {
+      matched.add(existingId)
       existCount++
       status = '已存在'
     } else if (idCard && newCards.has(idCard)) {
@@ -80,7 +83,8 @@ export function buildImportPreview(rows: ImportRow[], people: readonly PreviewPe
     }
     if (sample.length < 300) sample.push({ row: i + 2, name: name || '(空)', idCard: idCard || '', status, issue })
   }
-  return { rows, total: rows.length, newCount, existCount, additionalCount, invalidId, noName, duplicateRows, sample }
+  const expected = people.filter(p => matched.has(p.id))
+  return { rows, expected, total: rows.length, newCount, existCount, additionalCount, invalidId, noName, duplicateRows, sample }
 }
 
-export type ImportPreviewData = ReturnType<typeof buildImportPreview>
+export type ImportPreviewData = ReturnType<typeof buildImportPreview<Person>>

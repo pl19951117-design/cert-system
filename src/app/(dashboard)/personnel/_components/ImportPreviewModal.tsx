@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 import { AlignedTable } from '@/components/aligned-table'
 import { useState } from 'react'
 import { Modal } from '@/components/Modal'
@@ -21,13 +22,16 @@ const MODE_OPTIONS: ReadonlyArray<readonly [ImportMode, string]> = [
 ]
 
 export function ImportPreviewModal({ preview, onClose, onComplete }: ImportPreviewModalProps) {
-  const [mode, setMode] = useState<ImportMode>('append')
+  const { can } = useAccess()
+  const canCreate = can('personnel', 'create')
+  const canEdit = can('personnel', 'edit')
+  const [mode, setMode] = useState<ImportMode>(canCreate ? 'append' : 'update')
   const [importing, setImporting] = useState(false)
 
   async function run() {
     setImporting(true)
     try {
-      const d = await personnelApi.importBatch(preview.rows, mode)
+      const d = await personnelApi.importBatch(preview.rows, mode, preview.expected)
       const msg = `新增 ${d.created} · 更新 ${d.updated} · 新增证件 ${d.certsAdded} · 跳过 ${d.skipped} 行`
         + (d.duplicateCerts ? ` · 跳过重复证件 ${d.duplicateCerts} 本` : '')
         + (d.invalidId ? ` · 身份证异常 ${d.invalidId}` : '')
@@ -60,7 +64,7 @@ export function ImportPreviewModal({ preview, onClose, onComplete }: ImportPrevi
             导入前已在库的人员（按身份证匹配）如何处理？
           </legend>
           <div role="radiogroup" aria-label="导入模式" className="flex gap-1 bg-slate-100 p-1 rounded-lg w-fit">
-            {MODE_OPTIONS.map(([m, label]) => {
+            {MODE_OPTIONS.filter(([m]) => m === 'update' ? canEdit : canCreate).map(([m, label]) => {
               const checked = mode === m
               return (
                 <button
@@ -71,12 +75,13 @@ export function ImportPreviewModal({ preview, onClose, onComplete }: ImportPrevi
                   onClick={() => setMode(m)}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${checked ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
                 >
-                  {label}
+                  {canCreate ? label : '更新已有人员'}
                 </button>
               )
             })}
           </div>
-          {preview.additionalCount > 0 && (
+          {!canCreate && <p className="text-xs text-slate-600 mt-2">当前仅可更新已有人员。包含新人员或新证件时整批不会保存。</p>}
+          {canCreate && preview.additionalCount > 0 && (
             <p className="text-xs text-slate-600 mt-2">同批新增人员的其他证件会一并导入，即使选择「跳过」也会保留。</p>
           )}
           {preview.duplicateRows.length > 0 && (

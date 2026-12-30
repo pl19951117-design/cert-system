@@ -1,84 +1,78 @@
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { hashPassword } from '@/lib/auth'
+import { policySchema, resolvePolicy } from '@/lib/access'
 import { ok, noContent, httpErrors } from '@/server/http'
 import { route, SUPERADMIN_ONLY, ROLES } from '@/server/handler'
 import { parseId, parseJsonBody } from '@/server/validation'
-import { logOp } from '@/lib/audit'
-import { ROLE_VALUES } from '../route'
+import { diffFields, logOp } from '@/lib/audit'
+import { ROLE_VALUES, auditFields, checkActor, loadTarget, publicUser, storedPolicy, userSelect } from '../_policy'
 
 type Params = { id: string }
-
+const adminOnly = { roles: SUPERADMIN_ONLY, requireAccount: false }
 const userUpdateSchema = z.object({
   displayName: z.string().trim().min(1).max(50).optional(),
   role: z.enum(ROLE_VALUES).optional(),
   isActive: z.boolean().optional(),
-  password: z.string().min(8, '密码至少 8 个字符').max(100).optional(),   // 重置密码
-}).refine(d => Object.keys(d).length > 0, { message: '没有要更新的字段' })
+  password: z.string().min(8, '密码至少 8 个字符').max(100, '密码过长').optional(),
+  accessPolicy: policySchema.nullish(),
+  revision: z.number().int().positive().optional(),
+}).strict().refine(d => Object.keys(d).some(key => key !== 'revision'), { message: '没有要更新的字段' })
 
-/** 当前是否只剩这一个「有效的超级管理员」（用于防止把自己锁死在门外） */
-async function isLastActiveSuperAdmin(userId: number): Promise<boolean> {
-  const count = await prisma.user.count({ where: { role: ROLES.SUPER_ADMIN, isActive: true } })
-  const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, isActive: true } })
-  return count <= 1 && target?.role === ROLES.SUPER_ADMIN && target?.isActive === true
-}
-
-export const PUT = route<Params>({ roles: SUPERADMIN_ONLY, requireAccount: false }, async ({ req, params, session }) => {
+// 在同一事务中确认操作人仍是启用的管理员，并禁止其停用、降级或删除自己。
+// 因此两个管理员即使同时操作，也不会把最后一个有效管理员移除。
+export const PUT = route<Params>(adminOnly, async ({ req, params, session }) => {
   const id = parseId(params.id)
-  const target = await prisma.user.findUnique({ where: { id } })
-  if (!target) throw httpErrors.notFound('用户不存在')
-
   const input = await parseJsonBody(req, userUpdateSchema)
-  const isSelf = id === session.userId
-  const willDisable = input.isActive === false
-  const willDemote = input.role !== undefined && input.role !== ROLES.SUPER_ADMIN && target.role === ROLES.SUPER_ADMIN
+  const passwordHash = input.password === undefined ? undefined : hashPassword(input.password)
+  const result = await prisma.$transaction(async tx => {
+    await checkActor(tx, session.userId)
+    const target = await loadTarget(tx, id, input.revision)
+    const role = input.role ?? target.role
+    if (id === session.userId && (input.isActive === false || role !== ROLES.SUPER_ADMIN)) {
+      throw httpErrors.unprocessable('不能停用或降级自己的账号')
+    }
+    let accessPolicy = target.accessPolicy
+    if (input.accessPolicy !== undefined) {
+      accessPolicy = await storedPolicy(tx, role, input.accessPolicy)
+    } else if (role !== target.role) {
+      // Older clients send role alone. A role change must not remove the selected companies.
+      accessPolicy = !target.accessPolicy || role === ROLES.SUPER_ADMIN
+        ? null : await storedPolicy(tx, role, resolvePolicy(role, target.accessPolicy))
+    }
 
-  // 防自锁：不能停用 / 降级当前登录的自己
-  if (isSelf && (willDisable || willDemote)) {
-    throw httpErrors.unprocessable('不能停用或降级当前登录的账号')
-  }
-  // 防锁死：不能停用 / 降级最后一个超级管理员
-  if ((willDisable || willDemote) && await isLastActiveSuperAdmin(id)) {
-    throw httpErrors.unprocessable('这是最后一个超级管理员，不能停用或降级')
-  }
-
-  const data: Record<string, unknown> = {}
-  if (input.displayName !== undefined) data.displayName = input.displayName
-  if (input.role !== undefined) data.role = input.role
-  if (input.isActive !== undefined) data.isActive = input.isActive
-  if (input.password !== undefined) data.passwordHash = hashPassword(input.password)
-  // 重置密码 / 重新启用时，一并解除失败锁定
-  if (input.password !== undefined || input.isActive === true) {
-    data.failedAttempts = 0
-    data.lockoutUntil = null
-  }
-
-  if (input.password !== undefined || willDisable || (input.role !== undefined && input.role !== target.role)) {
-    data.sessionVersion = { increment: 1 }
-  }
-  const updated = await prisma.user.update({
-    where: { id },
-    data,
-    select: { id: true, username: true, displayName: true, role: true, isActive: true, createdAt: true, lockoutUntil: true },
+    const invalidate = passwordHash !== undefined || input.isActive === false ||
+      role !== target.role || accessPolicy !== target.accessPolicy
+    const unlock = passwordHash !== undefined || input.isActive === true
+    const updated = await tx.user.update({
+      where: { id, revision: target.revision },
+      data: {
+        displayName: input.displayName, role, accessPolicy, isActive: input.isActive, passwordHash,
+        revision: { increment: 1 },
+        ...(unlock && { failedAttempts: 0, lockoutUntil: null }),
+        ...(invalidate && { sessionVersion: { increment: 1 }, lastSeenAt: null }),
+      },
+      select: userSelect,
+    })
+    const before = auditFields(target)
+    const changes = diffFields(before, auditFields(updated), Object.keys(before))
+    if (Object.keys(changes).length) await logOp(session, '修改用户', target.username, { changes }, tx)
+    if (passwordHash !== undefined) await logOp(session, '重置密码', target.username, undefined, tx)
+    if (unlock && target.lockoutUntil) await logOp(session, '解除锁定', target.username, undefined, tx)
+    return updated
   })
-
-  const actions = [
-    input.password !== undefined ? '重置密码' : null,
-    input.role !== undefined ? `角色→${input.role}` : null,
-    input.isActive !== undefined ? (input.isActive ? '启用' : '停用') : null,
-  ].filter(Boolean).join('、')
-  await logOp(session, '修改用户', `${target.username}${actions ? '：' + actions : ''}`)
-  return ok(updated)
+  return ok(publicUser(result))
 })
 
-export const DELETE = route<Params>({ roles: SUPERADMIN_ONLY, requireAccount: false }, async ({ params, session }) => {
+export const DELETE = route<Params>(adminOnly, async ({ req, params, session }) => {
   const id = parseId(params.id)
-  const target = await prisma.user.findUnique({ where: { id }, select: { username: true } })
-  if (!target) throw httpErrors.notFound('用户不存在')
-  if (id === session.userId) throw httpErrors.unprocessable('不能删除当前登录的账号')
-  if (await isLastActiveSuperAdmin(id)) throw httpErrors.unprocessable('这是最后一个超级管理员，不能删除')
-
-  await prisma.user.delete({ where: { id } })
-  await logOp(session, '删除用户', target.username)
+  if (id === session.userId) throw httpErrors.unprocessable('不能删除自己的账号')
+  const revision = req.nextUrl.searchParams.get('revision')
+  await prisma.$transaction(async tx => {
+    await checkActor(tx, session.userId)
+    const target = await loadTarget(tx, id, revision === null ? undefined : parseId(revision, '版本号'))
+    await tx.user.delete({ where: { id, revision: target.revision } })
+    await logOp(session, '删除用户', target.username, { before: auditFields(target) }, tx)
+  })
   return noContent()
 })

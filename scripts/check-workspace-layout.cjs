@@ -10,6 +10,7 @@ delete process.env.CERT_LAYOUT_SESSION
 const pages = [
   { path: '/', action: '生成数据报告', sample: '陈思远', table: '.duty-table' },
   { path: '/alerts', action: '导出数据', sample: '陈思远', table: '.duty-table' },
+  { path: '/shared-files', action: '上传文件', sample: '验收资料.docx', table: '[data-share-list]' },
   { path: '/exams', action: '+ 添加报名', sample: '赵亦宁' },
   { path: '/education', action: '查看全年待办 →', sample: '顾昭然' },
   { path: '/personnel', action: '添加人员', sample: '陈思远' },
@@ -110,6 +111,35 @@ async function inspect(page, interact) {
       const input = dialog().querySelector(selector)
       input.value = value
       input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    if (page.path === '/shared-files') {
+      const input = main().querySelector('[data-share-search]')
+      const search = text => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      search('验收资料')
+      await until(() => table()?.querySelectorAll('tbody tr').length === 1, 'file search failed')
+      await click('[data-share-list] tbody input[type="checkbox"]')
+      await until(() => main().querySelector('[data-share-selected]'), 'batch ZIP action missing')
+      await click('[data-share-owner]')
+      await click('[data-share-history]')
+      await until(() => dialog()?.textContent.includes('更新版.docx'), 'file history missing')
+      await closeDialog('.share-history .share-version')
+      search('')
+      await until(() => table()?.querySelectorAll('tbody tr').length === 2, 'file list did not refresh')
+      for (const [name, selector, content] of [
+        ['验收资料.docx', 'article p', '会议正文样本'],
+        ['统计清单.xlsx', '.share-sheet td', '项目进度样本'],
+      ]) {
+        const link = [...main().querySelectorAll('.share-title button')].find(b => b.textContent === name)
+        link.click()
+        await until(() => dialog()?.querySelector(selector)?.textContent === content, 'incorrect office preview ' + name)
+        await closeDialog(selector)
+      }
+      result.officePreview = true
+      result.fileHistory = true
+      return result
     }
     if (page.path === '/personnel') {
       await click('tbody input[data-person-select]')
@@ -269,6 +299,40 @@ async function inspectTasks() {
   return { followUp: true, visited: Object.keys(expected).length, links: Object.keys(expected).length, width: innerWidth, height: innerHeight, scale: devicePixelRatio, replyRows: 1 }
 }
 
+async function inspectPermissions() {
+  const find = selector => document.querySelector(selector)
+  const waitFor = async selector => {
+    const deadline = Date.now() + 12000
+    while (!find(selector)) {
+      if (Date.now() > deadline) throw new Error('User management missing ' + selector)
+      await new Promise(resolve => setTimeout(resolve, 75))
+    }
+    return find(selector)
+  }
+  // The account list appears only after the client has mounted and loaded the fixture accounts.
+  await waitFor('#main-content button[aria-label="上移"]')
+  const users = await waitFor('[data-admin-tab="users"]')
+  users.click()
+  const add = await waitFor('[data-add-user]')
+  await waitFor('[data-user-id] [data-edit-access]')
+  add.click()
+  const role = await waitFor('[role="dialog"] select[name="role"]')
+  role.value = 'editor'
+  role.dispatchEvent(new Event('change', { bubbles: true }))
+  const scope = await waitFor('[data-account-scope="selected"]')
+  if (!scope.checked) scope.click()
+  await waitFor('input[name="accounts"][value="smoke"]')
+  const grants = await waitFor('[data-access-matrix]')
+  const fields = grants.querySelectorAll('input[type="checkbox"]')
+  if (fields.length !== 25) throw new Error('Expected five permissions per module')
+  const view = find('[data-module="safety"] input[value="view"]')
+  if (view.checked) view.click()
+  await waitFor('[data-module="safety"] input[value="edit"]:disabled')
+  const dialog = find('[role="dialog"]')
+  if (!find('[data-mask-id]') || dialog.scrollWidth > dialog.clientWidth + 2) throw new Error('Permissions layout overflow')
+  return { width: innerWidth, scale: devicePixelRatio, fields: fields.length }
+}
+
 async function checkWorkspace() {
   assert.ok(sessionToken && process.env.CHECK_WORKSPACE_LAYOUT === '1', 'Use the isolated Windows smoke test')
   const win = new BrowserWindow({
@@ -303,6 +367,9 @@ async function checkWorkspace() {
   await win.loadURL(origin + '/')
   const tasks = await contents.executeJavaScript(`(${inspectTasks})()`)
   console.log('WINDOWS_TASKS ' + JSON.stringify(tasks))
+  await win.loadURL(origin + '/admin')
+  const access = await contents.executeJavaScript(`(${inspectPermissions})()`)
+  console.log('WINDOWS_ACCESS ' + JSON.stringify(access))
   contents.debugger.detach()
   win.destroy()
 }

@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma'
 
-async function hasColumn(table: string, col: string): Promise<boolean> {
-  const cols = await prisma.$queryRawUnsafe<{ name: string }[]>(`PRAGMA table_info("${table}")`)
+async function hasColumn(table: string, col: string, db: Pick<typeof prisma, '$queryRawUnsafe'> = prisma): Promise<boolean> {
+  const cols = await db.$queryRawUnsafe<{ name: string }[]>(`PRAGMA table_info("${table}")`)
   return cols.some(c => c.name === col)
 }
 
@@ -165,5 +165,40 @@ export async function ensureBusinessSchema() {
     await tx.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "CertFollowUp_certId_expiryDate_id_idx" ON "CertFollowUp"("certId", "expiryDate", "id")`)
     await tx.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "LegalEvent_caseId_date_idx" ON "LegalEvent"("caseId", "date")`)
     await tx.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "LegalFile_caseId_idx" ON "LegalFile"("caseId")`)
+
+    if (!(await hasColumn("User", "accessPolicy", tx))) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "accessPolicy" TEXT`)
+    }
+    if (!(await hasColumn("User", "lastSeenAt", tx))) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "lastSeenAt" DATETIME`)
+    }
+    if (!(await hasColumn("User", "revision", tx))) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "User" ADD COLUMN "revision" INTEGER NOT NULL DEFAULT 1`)
+    }
+    if (!(await hasColumn("SharedFile", "folder", tx))) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "SharedFile" ADD COLUMN "folder" TEXT NOT NULL DEFAULT ''`)
+    }
+    if (!(await hasColumn("SharedFile", "revision", tx))) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "SharedFile" ADD COLUMN "revision" INTEGER NOT NULL DEFAULT 1`)
+    }
+    if (!(await hasColumn("SharedFile", "deletedAt", tx))) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "SharedFile" ADD COLUMN "deletedAt" DATETIME`)
+    }
+    if (!(await hasColumn("SharedFile", "updatedAt", tx))) {
+      await tx.$executeRawUnsafe(`ALTER TABLE "SharedFile" ADD COLUMN "updatedAt" DATETIME`)
+    }
+    await tx.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "SharedFileVersion" (
+    "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "fileId" INTEGER NOT NULL,
+    "revision" INTEGER NOT NULL,
+    "name" TEXT NOT NULL,
+    "folder" TEXT NOT NULL,
+    "mime" TEXT NOT NULL,
+    "size" INTEGER NOT NULL,
+    "data" BLOB NOT NULL,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "SharedFileVersion_fileId_fkey" FOREIGN KEY ("fileId") REFERENCES "SharedFile" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+)`)
+    await tx.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "SharedFileVersion_fileId_revision_key" ON "SharedFileVersion"("fileId", "revision")`)
   })
 }

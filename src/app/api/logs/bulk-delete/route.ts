@@ -1,31 +1,35 @@
-// 批量删除变动流水 —— 严格 accountId-scoped，防止跨账套误删
-import { NextRequest, NextResponse } from 'next/server'
-import { getSessionFromRequest, getAccountId } from '@/lib/auth'
+import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
+import { logOp } from '@/lib/audit'
+import { route, WRITER_ROLES } from '@/server/handler'
+import { httpErrors, ok } from '@/server/http'
+import { parseJsonBody } from '@/server/validation'
+import { checkLog, snapshot } from '../_records'
 
-export async function POST(req: NextRequest) {
-  const session = await getSessionFromRequest(req)
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (session.role === 'viewer') return NextResponse.json({ error: '权限不足' }, { status: 403 })
+const schema = z.object({
+  ids: z.array(z.coerce.number().int().positive()).min(1),
+  expected: z.array(snapshot).optional(),
+})
 
-  const accountId = await getAccountId(req)
-  if (!accountId) return NextResponse.json({ error: '未选择账套' }, { status: 400 })
-
-  const body = await req.json().catch(() => ({}))
-  const ids: unknown = body?.ids
-  if (!Array.isArray(ids) || ids.length === 0) {
-    return NextResponse.json({ error: '请选择要删除的记录' }, { status: 400 })
-  }
-  const numericIds = ids
-    .map(v => typeof v === 'number' ? v : Number(v))
-    .filter(n => Number.isInteger(n) && n > 0)
-  if (numericIds.length === 0) {
-    return NextResponse.json({ error: '没有合法的 ID' }, { status: 400 })
-  }
-
-  // accountId 作用域 —— 只能删自己账套的记录
-  const result = await prisma.changeLog.deleteMany({
-    where: { id: { in: numericIds }, accountId },
+export const POST = route({ roles: WRITER_ROLES }, async ({ req, session, accountId }) => {
+  const input = await parseJsonBody(req, schema)
+  const ids = [...new Set(input.ids)]
+  const expected = input.expected && new Map(input.expected.map(row => [row.id, row]))
+  const result = await prisma.$transaction(async tx => {
+    const where = { id: { in: ids }, accountId }
+    const rows = await tx.changeLog.findMany({ where })
+    if (rows.length !== ids.length) throw httpErrors.conflict('部分流水不存在，未执行删除，请刷新后核对')
+    if (expected) {
+      for (const row of rows) {
+        const old = expected.get(row.id)
+        if (!old) throw httpErrors.conflict('选择范围已改变，请重新核对')
+        checkLog(row, old, !!session.policy?.maskId)
+      }
+    }
+    const removed = await tx.changeLog.deleteMany({ where })
+    if (removed.count !== ids.length) throw httpErrors.conflict('流水已变更，请刷新后重新核对')
+    await logOp(session, '批量删除变动流水', accountId, { ids, deleted: removed.count }, tx)
+    return removed
   })
-  return NextResponse.json({ deleted: result.count })
-}
+  return ok({ deleted: result.count })
+})

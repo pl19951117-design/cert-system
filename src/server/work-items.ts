@@ -1,3 +1,5 @@
+import { canAccess } from '@/lib/access'
+import type { SessionUser } from '@/lib/auth'
 import { addDays } from 'date-fns'
 import { certExpiry } from '@/lib/cert-status'
 import { todayYMD } from '@/lib/change-log-stats'
@@ -6,7 +8,7 @@ import { EXAM_STATUS } from '@/lib/exam-stats'
 import { prisma } from '@/lib/prisma'
 import { HEARING_DAYS, isOpenCase, isUpcomingHearing, type WorkSummary } from '@/lib/work-items'
 
-export async function getWorkSummary(accountId: string, now = new Date()): Promise<WorkSummary> {
+export async function getWorkSummary(accountId: string, now = new Date(), actor?: SessionUser): Promise<WorkSummary> {
   const today = todayYMD(now)
   const educationYear = defaultEduYear(now)
   const range = { gte: today, lt: todayYMD(addDays(now, HEARING_DAYS)) }
@@ -49,9 +51,18 @@ export async function getWorkSummary(accountId: string, now = new Date()): Promi
     if (status !== 'ok' && status !== 'none') counts[status] += group._count
   }
   const upcoming = hearingsInRange.filter(row => isUpcomingHearing(row, today))
-  return {
+  const summary = {
     today, educationYear, ...counts, reminderDays, reminderCount, overdueReplies, rectifications, hearings: upcoming.length, openCases,
     unclassifiedHearings: upcoming.filter(row => !isOpenCase(row)).length,
     passedExams, education, transfers, overdueTransfers,
   }
+  if (actor) {
+    if (!canAccess(actor, 'personnel')) Object.assign(summary, {
+      expired: 0, urgent: 0, warning: 0, reminderDays: 30, reminderCount: 0, transfers: 0, overdueTransfers: 0,
+    })
+    if (!canAccess(actor, 'safety')) Object.assign(summary, { rectifications: 0, overdueReplies: 0 })
+    if (!canAccess(actor, 'legal')) Object.assign(summary, { openCases: 0, hearings: 0, unclassifiedHearings: 0 })
+    if (!canAccess(actor, 'exams')) Object.assign(summary, { passedExams: 0, education: 0 })
+  }
+  return summary
 }

@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import './business-ledger.css'
@@ -51,6 +53,9 @@ export function BusinessLedger(props: LedgerProps) {
 }
 
 function LedgerSheet({ kind, canWrite, task, today }: LedgerProps & { task: ReturnType<typeof businessTask>; today: string }) {
+  const { can } = useAccess()
+  const moduleKey = kind === 'safety-inspections' ? 'safety' : 'legal'
+  const canAdd = canWrite && can(moduleKey, 'create')
   const taskLabel = task === 'overdue-reply' ? '整改回复超期' : task === 'reply' ? '整改待回复' : task === 'open' ? '未结案' : `${today} 起 ${HEARING_DAYS} 天内开庭`
   const config = CONFIG[kind]
   const safety = kind === 'safety-inspections'
@@ -152,11 +157,11 @@ function LedgerSheet({ kind, canWrite, task, today }: LedgerProps & { task: Retu
     <header className="page-header">
       <h1>{config.title}</h1>
       <div className="business-actions">
-        <LedgerExcel kind={kind} rows={filtered} canWrite={canWrite} onChanged={reload} />
+        <LedgerExcel kind={kind} rows={filtered} canWrite={canAdd} onChanged={reload} />
         <button type="button" className="btn-secondary" onClick={reload} disabled={loading} aria-label="刷新" title="刷新">
           <RefreshCw size={16} aria-hidden /><span>刷新</span>
         </button>
-        {canWrite && <button type="button" className="btn-primary" onClick={() => setTarget('new')}><Plus size={16} aria-hidden />新增{config.singular}</button>}
+        {canAdd && <button type="button" className="btn-primary" onClick={() => setTarget('new')}><Plus size={16} aria-hidden />新增{config.singular}</button>}
       </div>
     </header>
     <section className="card-elevated business-sheet" aria-label={`${config.title}台账`}>
@@ -236,7 +241,7 @@ function LedgerSheet({ kind, canWrite, task, today }: LedgerProps & { task: Retu
         : !loading && !visible.length ? <div className="business-empty" role="status">
           <p>{hasFilter ? '没有符合条件的记录' : `暂无${config.singular}`}</p>
           {hasFilter ? <button className="btn-secondary" onClick={clear}>清空筛选</button>
-            : canWrite && <button className="record-name" onClick={() => setTarget('new')}>添加第一条{config.singular}</button>}
+            : canAdd && <button className="record-name" onClick={() => setTarget('new')}>添加第一条{config.singular}</button>}
         </div>
         : <div className="business-scroll" ref={tableRef} tabIndex={0} role="region" aria-label={`${config.title}明细`} aria-busy={loading}>
           <AlignedTable columns={config.columns} className={`table-premium w-full record-table ${safety ? 'business-safety' : 'business-legal'}`}>
@@ -301,12 +306,17 @@ function LedgerSheet({ kind, canWrite, task, today }: LedgerProps & { task: Retu
     {panel === 'calendar' && <HearingCalendar rows={calendarRows} today={today} day={day} onClose={() => setPanel(null)}
       onPick={date => { replaceLedgerQuery({ day: date }); setPanel(null); goTo(1) }} />}
     {target && <RecordModal key={target === 'new' ? 'new' : target.id} kind={kind} initial={target} canWrite={canWrite} onClose={() => setTarget(null)} onChanged={reload} />}
-    {attachment && <AttachmentPreview {...attachment} onClose={() => setAttachment(null)} />}
+    {attachment && <AttachmentPreview allowDownload={can(moduleKey, 'export')} {...attachment} onClose={() => setAttachment(null)} />}
   </div>
 }
 
-function RecordModal({ kind, initial, canWrite, onClose, onChanged }: { kind: BusinessKind; initial: BusinessRecord | 'new'; canWrite: boolean; onClose: () => void; onChanged: () => void }) {
+function RecordModal({ kind, initial, canWrite: writer, onClose, onChanged }: { kind: BusinessKind; initial: BusinessRecord | 'new'; canWrite: boolean; onClose: () => void; onChanged: () => void }) {
   const config = CONFIG[kind]
+  const { can } = useAccess()
+  const moduleKey = kind === 'safety-inspections' ? 'safety' : 'legal'
+  const canAdd = writer && can(moduleKey, 'create')
+  const canRemove = writer && can(moduleKey, 'delete')
+  const canExport = can(moduleKey, 'export')
   const [record, setRecord] = useState<BusinessRecord | null>(initial === 'new' ? null : initial)
   const [form, setForm] = useState<Record<string, string>>(() => Object.fromEntries(config.fields.map(field => [field.key, initial === 'new' ? '' : field.key === 'amount' ? yuanToWan(initial.amount) : String(initial[field.key as keyof BusinessRecord] ?? '')])))
   const [busy, setBusy] = useState(false)
@@ -318,6 +328,7 @@ function RecordModal({ kind, initial, canWrite, onClose, onChanged }: { kind: Bu
   const area = safety ? 'reports' : 'files'
   const filePath = (id: number, file: number) => `/api/${kind}/${id}/${area}?${safety ? 'report' : 'file'}=${file}`
   const [files, setFiles] = useState<{ category: ReportCategory | CaseFileCategory; file: File }[]>([])
+  const canWrite = record ? writer && can(moduleKey, 'edit') : canAdd
   const [editingEvent, setEditingEvent] = useState(false)
   const [fileKey, setFileKey] = useState(0)
   const [preview, setPreview] = useState<{ source: string; fileName: string } | null>(null)
@@ -346,7 +357,16 @@ function RecordModal({ kind, initial, canWrite, onClose, onChanged }: { kind: Bu
 
   async function save(event: React.FormEvent) {
     event.preventDefault()
-    if (!canWrite || busy || confirmDelete || editingEvent) return
+    if (busy || confirmDelete || editingEvent) return
+    if (!canWrite) {
+      if (canAdd && record && files.length) {
+        setBusy(true)
+        try { await upload(record.id); onChanged(); onClose() }
+        catch (e) { setError((e as Error).message); onChanged() }
+        finally { setBusy(false) }
+      }
+      return
+    }
     setError('')
     try { wanToYuan(form.amount) } catch (e) { setError((e as Error).message); return }
     setBusy(true)
@@ -371,17 +391,24 @@ function RecordModal({ kind, initial, canWrite, onClose, onChanged }: { kind: Bu
   }
 
   async function remove() {
-    if (!record || !canWrite || busy) return
+    if (!record || !canRemove || busy) return
     setBusy(true); setError('')
     try {
-      await apiFetch(`/api/${kind}/${record.id}`, { method: 'DELETE' })
+      await apiFetch(`/api/${kind}/${record.id}`, {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          previous: Object.fromEntries(config.fields.map(field => [field.key, record[field.key as keyof BusinessRecord] ?? null])),
+          files: (record[area] || []).map(file => file.id),
+          events: (record.events || []).map(event => event.id),
+        }),
+      })
       onChanged(); toast('已删除', 'success'); onClose()
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
 
   async function removeReport(id: number) {
-    if (!record || !canWrite || busy) return
+    if (!record || !canRemove || busy) return
     setBusy(true); setError('')
     try {
       await apiFetch(filePath(record.id, id), { method: 'DELETE' })
@@ -397,7 +424,7 @@ function RecordModal({ kind, initial, canWrite, onClose, onChanged }: { kind: Bu
         {field.options ? <select id={`record-${field.key}`} className="input-refined" value={form[field.key]} disabled={!canWrite || busy} onChange={e => setForm({ ...form, [field.key]: e.target.value })}><option value="">请选择</option>{form[field.key] && !field.options.includes(form[field.key]) && <option value={form[field.key]}>{form[field.key]}（历史值）</option>}{field.options.map(option => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea id={`record-${field.key}`} className="input-refined min-h-24 resize-y" value={form[field.key]} disabled={!canWrite || busy} maxLength={10000} onChange={e => setForm({ ...form, [field.key]: e.target.value })} />
           : <input id={`record-${field.key}`} className={`input-refined ${field.type === 'money' ? 'text-right tabular-nums' : ''}`} type={field.type === 'date' ? 'date' : 'text'} inputMode={field.type === 'money' ? 'decimal' : undefined} required={field.required} maxLength={field.type === 'money' ? 18 : 200} value={form[field.key]} disabled={!canWrite || busy} placeholder={field.type === 'money' ? '0.00' : undefined} onBlur={field.type === 'money' ? normalizeAmount : undefined} onChange={e => setForm({ ...form, [field.key]: e.target.value })} />}
       </label>)}</div>
-      {!safety && (record ? <CaseTimeline record={record} canWrite={canWrite} setBusy={setBusy} disabled={busy || confirmDelete}
+      {!safety && (record ? <CaseTimeline record={record} canWrite={canAdd} setBusy={setBusy} disabled={busy || confirmDelete}
         onEditing={setEditingEvent} onChange={events => { setRecord({ ...record, events }); onChanged() }} />
         : <p className="case-hint">开庭时间用于年度统计。保存后可在详情中追加开庭和登记进展。</p>)}
       {safety && <p className="case-hint">上传整改通知单后自动标记为待回复。超过整改期限仍未上传回复单的记录会标记为回复超期。</p>}
@@ -408,10 +435,10 @@ function RecordModal({ kind, initial, canWrite, onClose, onChanged }: { kind: Bu
         <h3 id={`heading-${category}`} className="text-sm font-semibold mb-3">{label}</h3>
         {record && reports.length ? <ul className="space-y-3">{reports.map(report => <li key={report.id} className="record-report-row">
           <div className="min-w-0"><p className="text-sm break-all">{report.fileName}</p><p className="text-xs text-slate-500">{(report.fileSize / 1024).toFixed(1)} KB</p></div>
-          <div className="flex items-center gap-3 shrink-0"><button type="button" className="record-name" onClick={() => setPreview({ source: filePath(record.id, report.id) + '&inline=1', fileName: report.fileName })}>查看</button><a className="record-name" href={filePath(record.id, report.id)} aria-label={`下载 ${report.fileName}`}><Download size={16} aria-hidden /></a>{canWrite && <button type="button" className="text-red-500" disabled={busy} onClick={() => setReportDelete(report.id)} aria-label={`删除 ${report.fileName}`}><Trash2 size={16} aria-hidden /></button>}</div>
+          <div className="flex items-center gap-3 shrink-0"><button type="button" className="record-name" onClick={() => setPreview({ source: filePath(record.id, report.id) + '&inline=1', fileName: report.fileName })}>查看</button>{canExport && <a className="record-name" href={filePath(record.id, report.id)} aria-label={`下载 ${report.fileName}`}><Download size={16} aria-hidden /></a>}{canRemove && <button type="button" className="text-red-500" disabled={busy} onClick={() => setReportDelete(report.id)} aria-label={`删除 ${report.fileName}`}><Trash2 size={16} aria-hidden /></button>}</div>
           {reportDelete === report.id && <div className="record-inline-confirm"><span>删除此附件？</span><button type="button" disabled={busy} className="text-red-600" onClick={() => void removeReport(report.id)}>确认删除</button><button type="button" disabled={busy} onClick={() => setReportDelete(null)}>取消</button></div>}
         </li>)}</ul> : <p className="text-sm text-slate-400">尚未上传{label}</p>}
-        {canWrite && <div className="mt-4"><label htmlFor={`files-${category}`} className="block text-xs text-slate-500 mb-2">添加{label} · 支持 PDF、图片、Word、Excel、TXT，每份不超过 20 MB</label><input key={fileKey} id={`files-${category}`} type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.txt" disabled={busy} className="input-refined text-xs" onChange={e => {
+        {canAdd && <div className="mt-4"><label htmlFor={`files-${category}`} className="block text-xs text-slate-500 mb-2">添加{label} · 支持 PDF、图片、Word、Excel、TXT，每份不超过 20 MB</label><input key={fileKey} id={`files-${category}`} type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.txt" disabled={busy} className="input-refined text-xs" onChange={e => {
           const selected = Array.from(e.target.files || [])
           if (selected.some(file => file.size > 20 * 1024 * 1024 || !file.size)) { setError('请选择非空文件，每份不能超过 20 MB'); e.target.value = ''; setFiles(items => items.filter(item => item.category !== category)); return }
           setFiles(items => [...items.filter(item => item.category !== category), ...selected.map(file => ({ category, file }))]); setError('')
@@ -420,11 +447,11 @@ function RecordModal({ kind, initial, canWrite, onClose, onChanged }: { kind: Bu
       {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
       {confirmDelete && <div className="record-inline-confirm" role="alert"><span>确认删除“{form[config.name]}”？{safety ? '关联附件也会删除。' : '关联附件、开庭记录和进展也会删除。'}此操作无法撤销。</span><button type="button" className="btn-secondary text-red-600" disabled={busy} onClick={() => void remove()}>确认删除</button><button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirmDelete(false)}>取消</button></div>}
       <div className="record-form-actions">
-        <div>{canWrite && record && !confirmDelete && <button type="button" className="btn-ghost text-red-600" disabled={busy || editingEvent} onClick={() => setConfirmDelete(true)}><Trash2 size={15} aria-hidden />删除{config.singular}</button>}</div>
-        <div className="flex gap-2"><button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>{canWrite ? '取消' : '关闭'}</button>{canWrite && <button type="submit" className="btn-primary" disabled={busy || editingEvent || confirmDelete} title={editingEvent ? '请先确认或取消进展登记' : undefined}>{busy && <Spinner size={14} />}{busy ? '正在处理…' : '保存'}</button>}</div>
+        <div>{canRemove && record && !confirmDelete && <button type="button" className="btn-ghost text-red-600" disabled={busy || editingEvent} onClick={() => setConfirmDelete(true)}><Trash2 size={15} aria-hidden />删除{config.singular}</button>}</div>
+        <div className="flex gap-2"><button type="button" className="btn-secondary" disabled={busy} onClick={onClose}>{canWrite ? '取消' : '关闭'}</button>{(canWrite || (canAdd && !!files.length)) && <button type="submit" className="btn-primary" disabled={busy || editingEvent || confirmDelete} title={editingEvent ? '请先确认或取消进展登记' : undefined}>{busy && <Spinner size={14} />}{busy ? '正在处理…' : '保存'}</button>}</div>
       </div>
     </form>
   </Modal>
-    {preview && <AttachmentPreview key={preview.source} {...preview} onClose={() => setPreview(null)} />}
+    {preview && <AttachmentPreview allowDownload={canExport} key={preview.source} {...preview} onClose={() => setPreview(null)} />}
   </>
 }

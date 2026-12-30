@@ -19,6 +19,7 @@ export const POST = route({ roles: WRITER_ROLES }, async ({ req, accountId }) =>
     const result = examRecordSchema.safeParse(row)
     const line = Number(row._row) || index + 2
     if (!result.success) throw httpErrors.badRequest(`第 ${line} 行：${result.error.issues[0].message}`)
+    if (result.data.idCard?.includes('*')) throw httpErrors.badRequest('第 ' + line + ' 行身份证号已脱敏，请核对原始资料')
     return { line, record: { accountId, ...result.data } }
   })
 

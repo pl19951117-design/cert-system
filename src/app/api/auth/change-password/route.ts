@@ -24,7 +24,7 @@ export const POST = route({ requireAccount: false }, async ({ req, session }) =>
   }
   const updated = await prisma.user.update({
     where: { id: user.id, sessionVersion: user.sessionVersion },
-    data: { sessionVersion: { increment: 1 }, passwordHash: hashPassword(input.newPassword), failedAttempts: 0, lockoutUntil: null },
+    data: { revision: { increment: 1 }, sessionVersion: { increment: 1 }, passwordHash: hashPassword(input.newPassword), failedAttempts: 0, lockoutUntil: null },
   })
   await logOp(session, '修改密码', user.username)
   const res = ok({ ok: true })

@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 import { useMemo, useState } from 'react'
 import { addDays, addMonths, format, parseISO, startOfWeek } from 'date-fns'
 import { CalendarDays, ChevronLeft, ChevronRight, FolderDown, Plus, Trash2 } from 'lucide-react'
@@ -14,6 +16,8 @@ type RowsProps = { rows: BusinessRecord[]; onClose: () => void }
 
 export function ArchiveButton({ rows }: { rows: BusinessRecord[] }) {
   const [busy, setBusy] = useState(false)
+  const { can } = useAccess()
+  if (!can('safety', 'export')) return null
   const ids = rows.filter(row => row.reports?.length).map(row => row.id)
   const count = rows.reduce((n, row) => n + (row.reports?.length ?? 0), 0)
   async function download() {
@@ -137,6 +141,8 @@ export function CaseTimeline({ record, onChange, disabled, canWrite, setBusy, on
   onEditing: (editing: boolean) => void
   record: BusinessRecord; onChange: (events: LegalEvent[]) => void; disabled: boolean; canWrite: boolean; setBusy: (busy: boolean) => void
 }) {
+  const { can } = useAccess()
+  const canDelete = can('legal', 'delete')
   const [adding, setAdding] = useState<LegalEvent['kind'] | null>(null)
   const [date, setDate] = useState('')
   const [note, setNote] = useState('')
@@ -147,7 +153,7 @@ export function CaseTimeline({ record, onChange, disabled, canWrite, setBusy, on
   history.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
   const path = `/api/legal-cases/${record.id}/events`
   async function update(deleteId?: number) {
-    if (disabled || !canWrite) return
+    if (disabled || (deleteId ? !canDelete : !canWrite)) return
     setBusy(true)
     try {
       if (deleteId) {
@@ -190,7 +196,7 @@ export function CaseTimeline({ record, onChange, disabled, canWrite, setBusy, on
     {!history.length && <p>暂无开庭或进展记录</p>}
     <ol>{history.map(entry => <li key={entry.id}>
       <time>{entry.date}</time><span>{!entry.id ? '主开庭' : entry.kind === 'hearing' ? '追加开庭' : '进展'}{entry.note && <small>{entry.note}</small>}</span>
-      {canWrite && !!entry.id && !adding && <button type="button" aria-label="删除此记录" disabled={disabled}
+      {canDelete && !!entry.id && !adding && <button type="button" aria-label="删除此记录" disabled={disabled}
         onClick={() => setRemove(entry.id)}><Trash2 size={14} /></button>}
       {remove === entry.id && <div className="record-inline-confirm"><span>删除此记录？</span>
         <button type="button" disabled={disabled} onClick={() => void update(entry.id)}>确认删除</button>

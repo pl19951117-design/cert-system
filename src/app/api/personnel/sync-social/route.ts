@@ -27,6 +27,7 @@ const schema = z.discriminatedUnion('preview', [
 ])
 
 export const POST = route({ roles: WRITER_ROLES }, async ({ req, session, accountId }) => {
+  if (session.policy?.maskId) throw httpErrors.forbidden('身份证脱敏账号无法按身份证号同步社保')
   const input = await parseJsonBody(req, schema)
   const { rows, preview } = input
   // 清单：身份证号 -> 社保情况
@@ -101,7 +102,9 @@ export const POST = route({ roles: WRITER_ROLES }, async ({ req, session, accoun
         })
         if (!result.count) throw httpErrors.conflict('社保数据已变更，请重新选择清单')
       }
-      await logOp(session, '社保同步', accountId, { matched, changed, setUnpaid }, tx)
+      await logOp(session, '社保同步', accountId, {
+        matched, changed, setUnpaid, changes: changes.map(({ id, before, after }) => ({ id, before, after })),
+      }, tx)
     }, { timeout: 30000 })
   }
   return ok({

@@ -1,3 +1,4 @@
+import { canAccess } from '@/lib/access'
 import { prisma } from '@/lib/prisma'
 import { CASE_FILE_GROUPS } from '@/lib/business-records'
 import { logOp } from '@/lib/audit'
@@ -19,13 +20,13 @@ export const POST = route<{ id: string }>({ roles: WRITER_ROLES }, async ({ req,
   }))
 })
 
-export const GET = route<{ id: string }>({}, async ({ req, params, accountId }) => {
+export const GET = route<{ id: string }>({}, async ({ req, params, accountId, session }) => {
   const file = await prisma.legalFile.findFirst({ where: {
     id: parseId(req.nextUrl.searchParams.get('file') || ''),
     caseId: parseId(params.id), legalCase: { accountId },
   } })
   if (!file) throw httpErrors.notFound('案件附件不存在')
-  return businessFileResponse(req, file)
+  return businessFileResponse(req, file, canAccess(session, 'legal', 'export'))
 })
 
 export const DELETE = route<{ id: string }>({ roles: WRITER_ROLES }, async ({ req, params, accountId, session }) => {

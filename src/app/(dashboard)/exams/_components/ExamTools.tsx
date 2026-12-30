@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { Modal } from '@/components/Modal'
@@ -13,6 +15,7 @@ import type { ExamSnapshot } from '@/server/exams/schemas'
 type ToolProps = { exams: ExamSnapshot[]; onClose: () => void }
 
 export function ExamTimeline({ exam, onClose }: {exam: ExamSnapshot; onClose: () => void}) {
+  const { can } = useAccess()
   return (
     <Modal title={`办理进度 · ${exam.name || '未填写姓名'}`} onClose={onClose} size="sm" closeOnBackdrop>
       <div className="exam-tool-body">
@@ -20,7 +23,7 @@ export function ExamTimeline({ exam, onClose }: {exam: ExamSnapshot; onClose: ()
         <dl className="exam-stages">
           {examProgress(exam).map(([stage, value]) => <div key={stage}>
             <dt>{stage}</dt>
-            <dd>{stage === '人员库' && exam.personId ?
+            <dd>{stage === '人员库' && exam.personId && can('personnel') ?
               <Link href={`/personnel/${exam.personId}`}>查看人员档案</Link> : value}</dd>
           </div>)}
         </dl>

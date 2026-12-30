@@ -1,0 +1,72 @@
+.share-page { position: relative; min-height: calc(100dvh - 145px); }
+.share-page .page-header > div { flex: 1 1 250px; }
+.share-ledger { overflow: hidden; }
+.share-tools, .share-folders, .share-progress, .share-replace, .share-version, .share-manage footer,
+.share-folders label, .share-search, .share-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.share-tools, .share-folders, .share-progress { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.share-tools .segmented { flex-wrap: wrap; }
+.share-search {
+  margin-left: auto; padding: 0 10px; min-width: 175px; flex: 1 1 190px; max-width: 340px;
+  height: var(--control-size); border: 1px solid var(--line-strong); border-radius: var(--control-radius);
+  color: var(--ink-2); flex-wrap: nowrap; font-size: 13px;
+}
+.share-search input { width: 100%; min-width: 0; outline: none; color: var(--ink-1); }
+.share-search:focus-within, .share-replace label:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.share-folders {
+  background: var(--surface-subtle); padding-block: 8px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere;
+}
+.share-folders label { color: var(--ink-1); font-weight: 550; max-width: 100%; }
+.share-folders .input-refined { width: min(238px,100%); padding: 6px 10px; font-size: 13px; font-weight: 400; }
+.share-folders svg, .share-title svg { color: var(--brand); flex-shrink: 0; }
+.share-count { margin-left: auto; white-space: nowrap; }
+.share-scroll { overflow: auto; max-height: max(290px, calc(100dvh - 300px)); }
+.share-scroll:focus-visible { outline-offset: -2px !important; }
+.share-scroll table { width: 100%; min-width: 640px; font-variant-numeric: tabular-nums; }
+.share-scroll :is(th,td) { padding: 8px 12px; text-align: left; white-space: nowrap; }
+.share-scroll thead { position: sticky; top: 0; z-index: 1; background: var(--surface-subtle); }
+.share-scroll th:nth-last-child(5) { width: 100%; }
+.share-scroll td:nth-last-child(4) { white-space: normal; overflow-wrap: anywhere; min-width: 74px; }
+.share-scroll :is(td,th):nth-last-child(2) { text-align: right; }
+.share-scroll input { width: 15px; height: 15px; vertical-align: middle; accent-color: var(--brand); cursor: pointer; }
+.share-scroll tr:has(input:checked) td { background: var(--brand-tint); }
+.share-title { display: flex; align-items: center; gap: 10px; min-width: 175px; white-space: normal; overflow-wrap: anywhere; }
+.share-scroll small { display: block; margin-top: 2px; font-size: 12px; color: var(--ink-2); }
+.share-actions { flex-wrap: nowrap; gap: 13px; }
+.share-ledger :is(.share-title,.share-actions,.share-folders) button:not([class]), .share-manage button:not([class]) { color: var(--brand-ink); font-weight: 550; min-height: 30px; }
+.share-title button { text-align: left; overflow-wrap: anywhere; font-size: 14px; }
+.share-ledger :is(.share-title,.share-actions,.share-folders) button:not([class]):hover, .share-manage button:not([class]):hover { color: var(--brand); text-decoration: underline; }
+.share-empty { padding: 48px 16px; text-align: center; color: var(--ink-2); font-size: 14px; }
+.share-progress { font-size: 13px; color: var(--ink-1); background: var(--surface); margin-bottom: 10px; }
+.share-progress span { overflow-wrap: anywhere; flex: 1; }
+.share-page progress, .share-manage progress { accent-color: var(--brand); height: 8px; }
+.share-errors { padding: 12px 16px; font-size: 13px; max-height: 135px; overflow: auto; overflow-wrap: anywhere; color: var(--danger); }
+.share-errors button { float: right; }
+.share-drop {
+  pointer-events: none; position: absolute; inset: 0; display: grid; place-items: center; z-index: 3;
+  background: rgb(237 250 248 / 95%); border: 2px dashed var(--brand); color: var(--brand-ink);
+  font-weight: 600; font-size: 18px; border-radius: var(--panel-radius); padding: 30px; overflow-wrap: anywhere;
+}
+.share-manage, .share-manage fieldset { display: grid; min-width: 0; gap: 15px; }
+.share-manage { padding: 20px 24px; font-size: 14px; overflow-wrap: anywhere; }
+.share-manage :is(header p, .share-version p, .share-replace p), .share-manage > p:not(.form-error) { font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.share-manage fieldset > label { display: grid; gap: 5px; }
+.share-manage article p { white-space: pre-wrap; line-height: 1.8; margin-bottom: 8px; }
+.share-replace label { cursor: pointer; position: relative; }
+.share-replace label:has(input:disabled) { opacity: .6; cursor: default; }
+.share-replace input { opacity: 0; width: 100%; position: absolute; inset: 0; cursor: pointer; }
+.share-manage :is(.share-sheet, .share-history) { overflow: auto; min-width: 0; max-height: 48dvh; }
+.share-sheet td { min-width: 72px; max-width: 260px; border: 1px solid var(--line); }
+.share-history { border-top: 1px solid var(--line); padding-top: 13px; }
+.share-version { border-bottom: 1px solid var(--line); padding-block: 10px; }
+.share-version > div { flex: 1 1 190px; }
+.share-manage footer { justify-content: flex-end; }
+.share-manage .share-danger { color: var(--danger); }
+.share-manage .share-danger:hover:not(:disabled) { color: var(--surface); background: var(--danger); }
+@media (max-width: 1150px) {
+  .share-tools, .share-folders { gap: 7px; padding-inline: 12px; }
+  .share-tools .segmented button { padding-inline: 9px; }
+  .share-scroll :is(th,td) { padding-inline: 8px; }
+  .share-scroll .share-actions { gap: 9px; }
+}

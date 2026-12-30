@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 import { apiFetch, getJSON } from '@/lib/api'
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useMemo, useState } from 'react'
@@ -46,7 +47,7 @@ const TYPE_BADGE: Record<string, string> = {
 }
 
 /** 新增 / 编辑 变动记录共用的表单弹窗 */
-function LogFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, saving }: {
+function LogFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, saving, masked }: {
   title: string
   submitLabel: string
   form: Record<string, string>
@@ -54,6 +55,7 @@ function LogFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, sa
   onSubmit: (e: React.FormEvent) => void
   onClose: () => void
   saving: boolean
+  masked?: boolean
 }) {
   return (
     <div className="modal-overlay">
@@ -65,16 +67,16 @@ function LogFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, sa
         <form onSubmit={onSubmit} className="grid grid-cols-2 gap-3">
           {FIELDS.map(f => (
             <div key={f.key} className={f.key === 'name' ? 'col-span-2' : ''}>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
+              <label htmlFor={'log-' + f.key} className="block text-xs font-semibold text-slate-600 mb-1">
                 {f.label}{f.required && <span className="text-red-400 ml-0.5">*</span>}
               </label>
               {f.isSelect ? (
-                <select value={form[f.key] || ''} onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
+                <select id={'log-' + f.key} value={form[f.key] || ''} onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
                   className="input-refined">
                   {CHANGE_TYPE_OPTIONS.map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
               ) : (
-                <input type={f.type || 'text'} value={form[f.key] || ''}
+                <input id={'log-' + f.key} disabled={masked && f.key === 'idCard'} type={f.type || 'text'} value={form[f.key] || ''}
                   onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
                   className="input-refined" />
               )}
@@ -93,6 +95,12 @@ function LogFormModal({ title, submitLabel, form, setForm, onSubmit, onClose, sa
 }
 
 export default function LogsPage() {
+  const { can, policy } = useAccess()
+  const add = can('personnel', 'create')
+  const edit = can('personnel', 'edit')
+  const remove = can('personnel', 'delete')
+  const actions = edit || remove
+  const headings = ['变动类型', '变动日期', '建制', '负责人', '姓名', '证件类别', '证件编号', '到期日期', ...(actions ? ['操作'] : [])]
   const [logs, setLogs] = useState<Log[]>([])
   const [loading, setLoading] = useState(true)
   const [showAdd, setShowAdd] = useState(false)
@@ -165,7 +173,7 @@ export default function LogsPage() {
     setSaving(true)
     try {
       await apiFetch(`/api/logs/${editing.id}`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(editForm),
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...editForm, idCard: policy.maskId ? undefined : editForm.idCard, expected: editing }),
       })
       setEditing(null)
       await load()
@@ -174,9 +182,13 @@ export default function LogsPage() {
     }
   }
 
-  async function deleteLog(id: number) {
-    try { await apiFetch(`/api/logs/${id}`, { method: 'DELETE' }) }
-    catch { return }
+  async function deleteLog(log: Log) {
+    const { id } = log
+    try {
+      await apiFetch(`/api/logs/${id}`, {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected: log }),
+      })
+    } catch { return }
     setConfirmDel(null)
     setSelected(prev => { const n = new Set(prev); n.delete(id); return n })
     load()
@@ -189,7 +201,7 @@ export default function LogsPage() {
       await apiFetch('/api/logs/bulk-delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: [...selected] }),
+        body: JSON.stringify({ ids: [...selected], expected: logs.filter(log => selected.has(log.id)) }),
       })
       setSelected(new Set())
       setBulkConfirm(false)
@@ -233,10 +245,10 @@ export default function LogsPage() {
             共 {logs.length} 条记录 · 当前展示 {tableRows.length} 条
           </p>
         </div>
-        <button onClick={() => { setShowAdd(true); setForm({ changeType: CHANGE_TYPES.PERSON_ADD }) }}
+        {add && <button onClick={() => { setShowAdd(true); setForm({ changeType: CHANGE_TYPES.PERSON_ADD }) }}
           className="btn-primary self-center !py-2 !px-4 !text-sm">
           + 添加记录
-        </button>
+        </button>}
       </div>
 
       {/* 统计面板 —— 永远基于「月份过滤后的集合」 */}
@@ -312,7 +324,7 @@ export default function LogsPage() {
         )}
 
         {/* 批量删除控件：有选中时才显示 */}
-        {selected.size > 0 && (
+        {remove && selected.size > 0 && (
           <div className="ml-auto flex items-center gap-2" role="region" aria-label="批量操作">
             <span className="text-xs text-slate-500">
               已选 <span className="font-semibold text-slate-700">{selected.size}</span> 条
@@ -368,11 +380,11 @@ export default function LogsPage() {
           )}
         </div>
       ) : (
-        <div className="card-elevated overflow-hidden">
-          <AlignedTable columns={['选择','变动类型','变动日期','建制','负责人','姓名','证件类别','证件编号','到期日期','操作']} className="w-full table-premium">
+        <div className="card-elevated overflow-x-auto">
+          <AlignedTable columns={remove ? ['选择', ...headings] : headings} className="w-full table-premium">
             <thead>
               <tr>
-                <th className="w-8 px-3">
+                {remove && <th className="w-8 px-3">
                   <input
                     type="checkbox"
                     aria-label={allVisibleSelected ? '取消全选当前视图' : '全选当前视图'}
@@ -381,8 +393,8 @@ export default function LogsPage() {
                     onChange={toggleAllVisible}
                     className="cursor-pointer accent-navy-700"
                   />
-                </th>
-                {['变动类型','变动日期','建制','负责人','姓名','证件类别','证件编号','到期日期','操作'].map(h => (
+                </th>}
+                {headings.map(h => (
                   <th key={h}>{h}</th>
                 ))}
               </tr>
@@ -392,7 +404,7 @@ export default function LogsPage() {
                 const checked = selected.has(log.id)
                 return (
                 <tr key={log.id} className={checked ? 'bg-navy-50/70' : ''}>
-                  <td className="w-8 px-3">
+                  {remove && <td className="w-8 px-3">
                     <input
                       type="checkbox"
                       aria-label={`选择 ${log.name || '记录'}`}
@@ -400,7 +412,7 @@ export default function LogsPage() {
                       onChange={() => toggleOne(log.id)}
                       className="cursor-pointer accent-navy-700"
                     />
-                  </td>
+                  </td>}
                   <td>
                     <span className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-semibold ${TYPE_BADGE[log.changeType || ''] || TYPE_BADGE['其他']}`}>
                       {log.changeType || '—'}
@@ -413,19 +425,19 @@ export default function LogsPage() {
                   <td>{log.certType || '—'}</td>
                   <td className="font-mono text-xs text-slate-500">{log.certNo || '—'}</td>
                   <td className="text-xs">{log.expiryDate || '—'}</td>
-                  <td>
+                  {actions && <td>
                     <div className="flex items-center gap-3">
-                      <button onClick={() => startEdit(log)} className="text-xs text-navy-600 hover:text-navy-800 font-medium">编辑</button>
-                      {confirmDel === log.id ? (
+                      {edit && <button onClick={() => startEdit(log)} className="text-xs text-navy-600 hover:text-navy-800 font-medium">编辑</button>}
+                      {remove && (confirmDel === log.id ? (
                         <span className="flex items-center gap-2">
-                          <button onClick={() => deleteLog(log.id)} className="text-xs text-red-500 font-semibold">确认</button>
+                          <button onClick={() => deleteLog(log)} className="text-xs text-red-500 font-semibold">确认</button>
                           <button onClick={() => setConfirmDel(null)} className="text-xs text-slate-400">取消</button>
                         </span>
                       ) : (
                         <button onClick={() => setConfirmDel(log.id)} className="text-xs text-slate-400 hover:text-red-500">删除</button>
-                      )}
+                      ))}
                     </div>
-                  </td>
+                  </td>}
                 </tr>
               )})}
             </tbody>
@@ -433,7 +445,7 @@ export default function LogsPage() {
         </div>
       )}
 
-      {showAdd && (
+      {add && showAdd && (
         <LogFormModal
           title="添加变动记录"
           submitLabel="确认添加"
@@ -445,9 +457,10 @@ export default function LogsPage() {
         />
       )}
 
-      {editing && (
+      {edit && editing && (
         <LogFormModal
           title="编辑变动记录"
+          masked={policy.maskId}
           submitLabel="保存修改"
           form={editForm}
           setForm={setEditForm}

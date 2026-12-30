@@ -27,12 +27,6 @@ export const personCreateSchema = personBase.extend({
 })
 export type PersonCreateInput = z.infer<typeof personCreateSchema>
 
-/** 更新人员 — name 仍必填（避免误清空） */
-export const personUpdateSchema = personBase.extend({
-  name: z.string().trim().min(1, '姓名不能为空').max(100, '姓名过长'),
-})
-export type PersonUpdateInput = z.infer<typeof personUpdateSchema>
-
 // ===== 证件 =====
 
 const certBase = z.object({
@@ -46,5 +40,27 @@ const certBase = z.object({
 export const certCreateSchema = certBase
 export type CertCreateInput = z.infer<typeof certCreateSchema>
 
-export const certUpdateSchema = certBase
+// 快照保留原始空值和历史日期格式。只有新写入的内容才做规范化。
+const nullableText = z.string().nullable()
+const positiveId = z.number().int().positive()
+export const certSnapshot = z.object({
+  id: positiveId, certType: nullableText, certNo: nullableText,
+  issueDate: nullableText, expiryDate: nullableText, issuer: nullableText,
+})
+export const personSnapshot = z.object({
+  id: positiveId, name: z.string(), orgName: nullableText, manager: nullableText, idCard: nullableText,
+  birthYear: z.number().nullable(), education: nullableText, engineer: nullableText,
+  employmentStatus: z.string(), socialSecurity: nullableText, sortOrder: z.number().nullable(),
+  certificates: z.array(certSnapshot).optional(),
+})
+
+export const certUpdateSchema = certBase.extend({ expected: certSnapshot.optional() })
 export type CertUpdateInput = z.infer<typeof certUpdateSchema>
+
+// 编辑人员弹窗可同时修改多本现有证件，一次事务提交，避免中途冲突造成部分写入。
+export const personUpdateSchema = personCreateSchema.extend({
+  expected: personSnapshot.optional(),
+  certChanges: z.array(certBase.extend({ expected: certSnapshot }))
+    .refine(rows => new Set(rows.map(c => c.expected.id)).size === rows.length, '不能重复修改同一证件').optional(),
+})
+export type PersonUpdateInput = z.infer<typeof personUpdateSchema>

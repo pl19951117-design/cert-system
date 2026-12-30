@@ -1,3 +1,4 @@
+import { mayRequest, forbidden } from '@/server/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getSessionFromRequest, getAccountId } from '@/lib/auth'
@@ -12,7 +13,8 @@ import type { CertFollowUp } from '@prisma/client'
 export async function GET(req: NextRequest) {
   const session = await getSessionFromRequest(req)
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const accountId = await getAccountId(req)
+  if (!mayRequest(req, session)) return forbidden()
+  const accountId = await getAccountId(req, session)
   if (!accountId && req.headers.has('x-ledger-account'))
     return NextResponse.json({ error: '当前账套已变更，请刷新后重试' }, { status: 409 })
   const detailed = req.nextUrl.searchParams.get('followUp') === '1'

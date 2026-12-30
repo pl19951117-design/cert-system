@@ -1,3 +1,5 @@
+import { canAccess } from '@/lib/access'
+import { mayRequest, forbidden } from '@/server/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { getSessionFromRequest, getAccountId } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
@@ -19,7 +21,8 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   const session = await getSessionFromRequest(req)
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const { id, attId } = await params
-  const accountId = await getAccountId(req)
+  if (!mayRequest(req, session)) return forbidden()
+  const accountId = await getAccountId(req, session)
   const where = scope(id, attId, accountId)
   if (!where) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   const att = await prisma.attachment.findFirst({
@@ -32,6 +35,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   const mime = mimeOf(att.fileName)
   const inline = req.nextUrl.searchParams.get('inline') === '1' &&
     /^(application\/pdf|image\/(png|jpeg|gif|bmp|webp)|text\/plain)(;|$)/.test(mime)
+  if (!inline && !canAccess(session, 'personnel', 'export')) return forbidden()
   const disposition = inline ? 'inline' : 'attachment'
   const headers = (len: number) => ({
     'Content-Type': mime,
@@ -64,7 +68,8 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   if (session.role === 'viewer') return NextResponse.json({ error: '无权限' }, { status: 403 })
   const { id, attId } = await params
-  const accountId = await getAccountId(req)
+  if (!mayRequest(req, session)) return forbidden()
+  const accountId = await getAccountId(req, session)
   const where = scope(id, attId, accountId)
   if (!where) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   const att = await prisma.attachment.findFirst({

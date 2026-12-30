@@ -1,3 +1,4 @@
+import { canAccess } from '@/lib/access'
 import './overview.css'
 import { WorkOverview } from '@/components/work-center'
 import { ExpiryQueue } from '@/components/expiry-queue'
@@ -19,14 +20,17 @@ import { computeExamStats } from '@/lib/exam-stats'
 import { ArrowUpRight, CircleAlert, FileCheck2, ShieldCheck, Users, CalendarDays } from 'lucide-react'
 
 export default async function DashboardPage() {
-  if (!await getSession()) redirect('/login')
+  const actor = await getSession()
+  if (!actor) redirect('/login')
+  const personnel = canAccess(actor, 'personnel')
+  const examsAllowed = canAccess(actor, 'exams')
   const { account } = await getDashboardAccounts()
 
   if (!account) {
     return (
       <div>
         <h1 className="text-2xl font-semibold text-slate-900 mb-2">总览看板</h1>
-        <p className="text-slate-500">暂无账套，请先在系统管理中创建账套。</p>
+        <p className="text-slate-500">{actor.role === 'super_admin' ? '暂无账套，请先在系统管理中创建账套。' : '尚未分配可用账套，请联系管理员。'}</p>
       </div>
     )
   }
@@ -34,21 +38,21 @@ export default async function DashboardPage() {
   const nowDate = new Date()
   const now = nowDate.getFullYear()
   const [people, certs, exams, inspections, legalCases] = await Promise.all([
-    prisma.person.findMany({
+    !personnel ? [] : prisma.person.findMany({
       where: { accountId: account, deletedAt: null },
       select: { idCard: true, birthYear: true, socialSecurity: true, orgName: true },
     }),
-    prisma.certificate.findMany({
+    !personnel ? [] : prisma.certificate.findMany({
       where: { deletedAt: null, person: { accountId: account, deletedAt: null } },
       select: { id: true, certType: true, certNo: true, expiryDate: true,
         person: { select: { id: true, name: true, orgName: true, manager: true, socialSecurity: true } } },
     }),
-    prisma.exam.findMany({
+    !examsAllowed ? [] : prisma.exam.findMany({
       where: { accountId: account },
       select: { isPassed: true, certType: true, personId: true, certLinked: true, regDate: true },
     }),
-    prisma.safetyInspection.findMany({ where: { accountId: account }, select: { projectName: true, inspectionDate: true } }),
-    prisma.legalCase.findMany({ where: { accountId: account }, select: { businessCategory: true, hearingDate: true } }),
+    !canAccess(actor, 'safety') ? [] : prisma.safetyInspection.findMany({ where: { accountId: account }, select: { projectName: true, inspectionDate: true } }),
+    !canAccess(actor, 'legal') ? [] : prisma.legalCase.findMany({ where: { accountId: account }, select: { businessCategory: true, hearingDate: true } }),
   ])
   const today = todayYMD(nowDate)
   const businessStats = computeBusinessYearStats(inspections, legalCases, String(now))
@@ -91,7 +95,7 @@ export default async function DashboardPage() {
   // 每月新增 / 减少证件（近 12 个月，含当月）—— 仅取窗口内的相关行，减少 IO
   const sinceDate = new Date(nowDate.getFullYear(), nowDate.getMonth() - 11, 1)
   const sinceStr = `${sinceDate.getFullYear()}-${String(sinceDate.getMonth() + 1).padStart(2, '0')}-01`
-  const monthlyRows = await prisma.changeLog.findMany({
+  const monthlyRows = !personnel ? [] : await prisma.changeLog.findMany({
     where: {
       accountId: account,
       changeType: { in: [CHANGE_TYPES.CERT_ADD, CHANGE_TYPES.CERT_REMOVE, CHANGE_TYPES.PERSON_ADD, CHANGE_TYPES.PERSON_REMOVE] },
@@ -118,10 +122,10 @@ export default async function DashboardPage() {
           <CalendarDays size={15} aria-hidden />
           {nowDate.toLocaleDateString('zh-CN', {year:'numeric', month:'long', day:'numeric', weekday:'long'})}
         </time>
-        <DataReportLauncher />
+        {canAccess(actor, 'personnel', 'export') && <DataReportLauncher />}
       </div>
 
-      <section className="overview-metrics" aria-label="账套核心指标">
+      {personnel && <section className="overview-metrics" aria-label="账套核心指标">
         <Link href="/personnel" className="overview-metric">
           <div className="metric-label"><FileCheck2 size={17} aria-hidden="true" />证件总数</div>
           <div className="metric-number">{certs.length}<span>本</span></div>
@@ -144,22 +148,32 @@ export default async function DashboardPage() {
           <div className={`metric-number ${alertN > 0 ? 'metric-attention' : ''}`}>{alertN}<span>本</span></div>
           <div className="metric-foot"><span>已过期 {expired} · 90 天内 {urgent + warning}</span><ArrowUpRight size={16} aria-hidden="true" /></div>
         </Link>
-      </section>
+      </section>}
 
-      <div className="overview-work">
-        <ExpiryQueue rows={alertCerts} overview />
+      <div className={personnel ? 'overview-work' : 'grid grid-cols-1 gap-4 lg:grid-cols-2'}>
+        {!personnel && <section className="card-elevated p-5 space-y-4">
+          <h2 className="font-semibold">业务台账</h2>
+          <div className="flex gap-3 flex-wrap">
+            {canAccess(actor, 'safety') && <Link className="btn-secondary" href="/safety-inspections">安全检查</Link>}
+            {canAccess(actor, 'legal') && <Link className="btn-secondary" href="/legal-cases">法务案件</Link>}
+            {examsAllowed && <><Link className="btn-secondary" href="/exams">考试报名</Link><Link className="btn-secondary" href="/education">继续教育</Link></>}
+            {canAccess(actor, 'files') && <Link className="btn-secondary" href="/shared-files">文件共享</Link>}
+            {!examsAllowed && !canAccess(actor, 'legal') && !canAccess(actor, 'safety') && !canAccess(actor, 'files') && <p>尚未分配业务权限，请联系管理员。</p>}
+          </div>
+        </section>}
+        {personnel && <ExpiryQueue rows={alertCerts} overview />}
         <div className="overview-side">
           <WorkOverview />
           <BusinessYearSummary stats={businessStats} currentYear={String(now)} />
         </div>
       </div>
 
-      <section className="overview-trend-panel card-elevated">
+      {personnel && <section className="overview-trend-panel card-elevated">
         <MonthlyChangeChart data={monthly} embedded />
-      </section>
+      </section>}
 
       <div className="overview-details-grid">
-        <section className="card-elevated overview-table-panel" id="coverage">
+        {personnel && <section className="card-elevated overview-table-panel" id="coverage">
           <div className="panel-heading"><div><h2>证件与社保</h2><p>按证件类别查看社保覆盖情况</p></div><span className="panel-pill">{certSocial.paidPct.toFixed(1)}% 已参保</span></div>
           <div className="overflow-x-auto">
             <AlignedTable columns={['证件类别','证件总数','已缴社保','参保率']} className="table-premium w-full"><caption className="sr-only">当前账套按证件类别统计的社保缴纳情况</caption>
@@ -170,8 +184,8 @@ export default async function DashboardPage() {
             </AlignedTable>
           </div>
           <div className="panel-footer">按持有人的社保情况统计<Link href="/personnel">查看人员台账<ArrowUpRight size={13} aria-hidden="true" /></Link></div>
-        </section>
-        <section className="card-elevated overview-table-panel">
+        </section>}
+        {examsAllowed && <section className="card-elevated overview-table-panel">
           <div className="panel-heading"><div><h2>考试与取证</h2><p>今年报名 {examStats.thisYear} 人次 · 已取证 {examStats.certified} 人次</p></div><Link href="/exams" className="panel-text-link">查看报名<ArrowUpRight size={14} aria-hidden="true" /></Link></div>
           <div className="exam-summary-row">
             {[
@@ -187,10 +201,10 @@ export default async function DashboardPage() {
             <Link href="/exams?filter=待准入">待准入人员库 {examStats.pendingAdmission} 人次<ArrowUpRight size={13} aria-hidden /></Link>
             <span>{examStats.decided} 人次已出结果 · 通过率 <b>{examStats.passRate.toFixed(1)}%</b></span>
           </div>
-        </section>
+        </section>}
       </div>
 
-      <DashboardCharts socialData={socialData} ageData={ageData} />
+      {personnel && <DashboardCharts socialData={socialData} ageData={ageData} />}
 
 
     </div>

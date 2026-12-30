@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 // 全局搜索（Ctrl+K / ⌘K）：按姓名、身份证号、建制、负责人、证件编号查人，或快速跳转到任一功能页。
 // 选中人员 → 打开人员页的详情抽屉；已在人员页时通过事件直接打开，不刷新列表。
 
@@ -39,6 +41,8 @@ type Item =
 const MAX_PEOPLE = 8
 
 export function CommandPalette({ isSuperAdmin, canWrite }: { isSuperAdmin: boolean; canWrite: boolean }) {
+  const { visible, can } = useAccess()
+  const showPeople = can('personnel')
   const router = useRouter()
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
@@ -74,17 +78,18 @@ export function CommandPalette({ isSuperAdmin, canWrite }: { isSuperAdmin: boole
   useEffect(() => {
     if (!open) return
     let alive = true
-    accountFetch('/api/personnel')
+    if (showPeople) accountFetch('/api/personnel')
       .then(r => (r.ok ? r.json() : []))
       .then(d => { if (alive) setPeople(Array.isArray(d) ? d : []) })
       .catch(() => { if (alive) setPeople([]) })
     const t = setTimeout(() => inputRef.current?.focus(), 0)
     return () => { alive = false; clearTimeout(t) }
-  }, [open])
+  }, [open, showPeople])
 
   const items: Item[] = useMemo(() => {
     const kw = q.trim().toLowerCase()
     const cmds = COMMANDS
+      .filter(c => visible(c.href))
       .filter(c => canWrite || c.href !== '/personnel?add=1')
       .filter(c => isSuperAdmin || !['/admin', '/backup', '/audit'].includes(c.href))
       .filter(c => !kw || c.label.toLowerCase().includes(kw) || c.keywords.toLowerCase().includes(kw))
@@ -107,7 +112,7 @@ export function CommandPalette({ isSuperAdmin, canWrite }: { isSuperAdmin: boole
       if (found.length >= MAX_PEOPLE) break
     }
     return [...found, ...cmds]
-  }, [q, people, isSuperAdmin, canWrite])
+  }, [q, people, isSuperAdmin, canWrite, visible])
 
 
   // 选中项滚动到可见
@@ -176,8 +181,8 @@ export function CommandPalette({ isSuperAdmin, canWrite }: { isSuperAdmin: boole
         </div>
 
         <div ref={listRef} id="palette-list" role="listbox" className="max-h-[56vh] overflow-y-auto p-2">
-          {kw && people === null && <div className="px-3 py-6 text-center text-xs text-slate-400">加载中…</div>}
-          {kw && people !== null && items.length === 0 && (
+          {kw && showPeople && people === null && <div className="px-3 py-6 text-center text-xs text-slate-400">加载中…</div>}
+          {kw && (!showPeople || people !== null) && items.length === 0 && (
             <div className="px-3 py-8 text-center text-[13px] text-slate-400">没有找到「{kw}」</div>
           )}
           {items.map((item, idx) => {

@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 import { AlignedTable } from '@/components/aligned-table'
 
 import { useEffect, useState } from 'react'
@@ -26,6 +27,12 @@ function statusText(expiry: string | null): { label: string; color: string } {
 }
 
 export default function PersonPrintPage() {
+  const { can } = useAccess()
+  if (!can('personnel', 'export')) return <p role="alert">当前账号无打印档案权限</p>
+  return <PrintablePerson />
+}
+
+function PrintablePerson() {
   const { id } = useParams()
   const router = useRouter()
   const [person, setPerson] = useState<Person | null>(null)

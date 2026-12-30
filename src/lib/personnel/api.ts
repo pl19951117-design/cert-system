@@ -5,7 +5,7 @@
 //   不想让 apiFetch 多弹一个 toast
 
 import { accountFetch, apiFetch, getJSON } from '@/lib/api'
-import type { Person } from './types'
+import type { Cert, Person } from './types'
 
 export type ImportRow = Record<string, string>
 export type ImportMode = 'append' | 'update' | 'skip'
@@ -39,6 +39,13 @@ const json = (data: unknown) => ({
   body: JSON.stringify(data),
 }) as const
 
+// 剔除个人档案中的考试、教育等独立数据，只比较本次涉及的字段。
+export function personExpected({ id, name, orgName, manager, idCard, birthYear, education, engineer,
+  employmentStatus, socialSecurity, sortOrder, certificates }: Person) {
+  return { id, name, orgName, manager, idCard, birthYear, education, engineer,
+    employmentStatus, socialSecurity, sortOrder, certificates }
+}
+
 export const personnelApi = {
   list: () => getJSON<Person[]>('/api/personnel'),
 
@@ -49,24 +56,30 @@ export const personnelApi = {
     accountFetch('/api/personnel/sync-social', json({ rows, preview: !revision, revision })),
 
   // apiFetch — 失败时自动 toast 服务端的错误消息
-  update: (id: number, data: Record<string, string>) =>
-    apiFetch(`/api/personnel/${id}`, { ...json(data), method: 'PUT' }),
+  update: (person: Person, data: Record<string, string>, changed: Record<string, string>[] = []) => {
+    const certChanges = changed.map(c => ({ ...c, expected: person.certificates.find(item => item.id === Number(c.id)) }))
+    return apiFetch(`/api/personnel/${person.id}`, { ...json({
+      ...data, expected: personExpected(person), certChanges,
+    }), method: 'PUT' })
+  },
 
-  updateCert: (personId: number, certId: number | string, data: Record<string, string>) =>
-    apiFetch(`/api/personnel/${personId}/certs/${certId}`, { ...json(data), method: 'PUT' }),
+  updateCert: (personId: number, cert: Cert, data: Record<string, string>) =>
+    apiFetch(`/api/personnel/${personId}/certs/${cert.id}`, { ...json({ ...data, expected: cert }), method: 'PUT' }),
 
-  remove: (id: number) =>
-    apiFetch(`/api/personnel/${id}`, { method: 'DELETE' }),
+  remove: (person: Person) =>
+    apiFetch(`/api/personnel/${person.id}`, { ...json({ expected: personExpected(person) }), method: 'DELETE' }),
 
   createCert: (personId: number, data: Record<string, string>) =>
     apiFetch(`/api/personnel/${personId}/certs`, json(data)),
 
-  extendCert: (personId: number, certId: number) =>
-    apiFetch(`/api/personnel/${personId}/certs/${certId}/extend`, { method: 'POST' }),
+  extendCert: (personId: number, cert: Cert) =>
+    apiFetch(`/api/personnel/${personId}/certs/${cert.id}/extend`, json({ expected: cert })),
 
-  deleteCert: (personId: number, certId: number) =>
-    apiFetch(`/api/personnel/${personId}/certs/${certId}`, { method: 'DELETE' }),
+  deleteCert: (personId: number, cert: Cert) =>
+    apiFetch(`/api/personnel/${personId}/certs/${cert.id}`, { ...json({ expected: cert }), method: 'DELETE' }),
 
-  importBatch: (rows: ImportRow[], mode: ImportMode): Promise<ImportSummary> =>
-    apiFetch('/api/personnel/import', json({ rows, mode })).then(r => r.json()),
+  importBatch: (rows: ImportRow[], mode: ImportMode, matches: Person[]): Promise<ImportSummary> => {
+    const expected = mode === 'update' ? matches.map(p => ({ ...personExpected(p), certificates: undefined })) : undefined
+    return apiFetch('/api/personnel/import', json({ rows, mode, expected })).then(r => r.json())
+  },
 }

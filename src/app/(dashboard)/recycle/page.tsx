@@ -1,5 +1,6 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
 import { AlignedTable } from '@/components/aligned-table'
 import { useEffect, useState } from 'react'
 import { apiFetch, getJSON } from '@/lib/api'
@@ -16,6 +17,12 @@ function fmt(s: string) {
 }
 
 export default function RecyclePage() {
+  const { can } = useAccess()
+  const restore = can('personnel', 'edit')
+  const purge = can('personnel', 'delete')
+  const actions = restore || purge
+  const peopleHeaders = ['姓名', '归属建制', '删除时间', ...(actions ? ['操作'] : [])]
+  const certHeaders = ['持证人', '证件类别', '证件编号', '到期日期', '删除时间', ...(actions ? ['操作'] : [])]
   const [data, setData] = useState<Data>({ persons: [], certs: [] })
   const [loading, setLoading] = useState(true)
   const [confirmPurge, setConfirmPurge] = useState<string | null>(null)
@@ -49,7 +56,7 @@ export default function RecyclePage() {
         <div className="page-header-bar" />
         <div className="flex-1">
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">回收站</h1>
-          <p className="text-xs text-slate-400 mt-0.5">已删除的人员与证件可在此恢复；彻底删除不可恢复</p>
+          <p className="text-xs text-slate-400 mt-0.5">已删除的人员与证件。彻底删除后无法恢复。</p>
         </div>
       </div>
 
@@ -65,9 +72,9 @@ export default function RecyclePage() {
             {data.persons.length === 0 ? (
               <div className="card-elevated p-6 text-center text-xs text-slate-400">无</div>
             ) : (
-              <div className="card-elevated overflow-hidden">
-                <AlignedTable columns={['姓名','归属建制','删除时间','操作']} className="w-full table-premium">
-                  <thead><tr>{['姓名', '归属建制', '删除时间', '操作'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+              <div className="card-elevated overflow-x-auto">
+                <AlignedTable columns={peopleHeaders} className="w-full table-premium">
+                  <thead><tr>{peopleHeaders.map(h => <th key={h}>{h}</th>)}</tr></thead>
                   <tbody>
                     {data.persons.map(p => {
                       const key = `person-${p.id}`
@@ -76,19 +83,19 @@ export default function RecyclePage() {
                           <td className="font-medium text-slate-800">{p.name}</td>
                           <td className="text-xs">{p.orgName || '—'}</td>
                           <td className="text-xs">{fmt(p.deletedAt)}</td>
-                          <td>
+                          {actions && <td>
                             <div className="flex items-center gap-3">
-                              <button onClick={() => act('restore', 'person', p.id)} className="text-xs text-emerald-500 hover:text-emerald-600 font-medium">恢复</button>
-                              {confirmPurge === key ? (
+                              {restore && <button onClick={() => act('restore', 'person', p.id)} className="text-xs text-emerald-500 hover:text-emerald-600 font-medium">恢复</button>}
+                              {purge && (confirmPurge === key ? (
                                 <>
                                   <button onClick={() => act('purge', 'person', p.id)} className="text-xs text-red-600 font-semibold">确认彻底删除</button>
                                   <button onClick={() => setConfirmPurge(null)} className="text-xs text-slate-400">取消</button>
                                 </>
                               ) : (
                                 <button onClick={() => setConfirmPurge(key)} className="text-xs text-slate-400 hover:text-red-500">彻底删除</button>
-                              )}
+                              ))}
                             </div>
-                          </td>
+                          </td>}
                         </tr>
                       )
                     })}
@@ -104,9 +111,9 @@ export default function RecyclePage() {
             {data.certs.length === 0 ? (
               <div className="card-elevated p-6 text-center text-xs text-slate-400">无</div>
             ) : (
-              <div className="card-elevated overflow-hidden">
-                <AlignedTable columns={['持证人','证件类别','证件编号','到期日期','删除时间','操作']} className="w-full table-premium">
-                  <thead><tr>{['持证人', '证件类别', '证件编号', '到期日期', '删除时间', '操作'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+              <div className="card-elevated overflow-x-auto">
+                <AlignedTable columns={certHeaders} className="w-full table-premium">
+                  <thead><tr>{certHeaders.map(h => <th key={h}>{h}</th>)}</tr></thead>
                   <tbody>
                     {data.certs.map(c => {
                       const key = `cert-${c.id}`
@@ -117,19 +124,19 @@ export default function RecyclePage() {
                           <td className="font-mono text-xs text-slate-500">{c.certNo || '—'}</td>
                           <td className="text-xs">{c.expiryDate || '—'}</td>
                           <td className="text-xs">{fmt(c.deletedAt)}</td>
-                          <td>
+                          {actions && <td>
                             <div className="flex items-center gap-3">
-                              <button onClick={() => act('restore', 'cert', c.id)} className="text-xs text-emerald-500 hover:text-emerald-600 font-medium">恢复</button>
-                              {confirmPurge === key ? (
+                              {restore && <button onClick={() => act('restore', 'cert', c.id)} className="text-xs text-emerald-500 hover:text-emerald-600 font-medium">恢复</button>}
+                              {purge && (confirmPurge === key ? (
                                 <>
                                   <button onClick={() => act('purge', 'cert', c.id)} className="text-xs text-red-600 font-semibold">确认彻底删除</button>
                                   <button onClick={() => setConfirmPurge(null)} className="text-xs text-slate-400">取消</button>
                                 </>
                               ) : (
                                 <button onClick={() => setConfirmPurge(key)} className="text-xs text-slate-400 hover:text-red-500">彻底删除</button>
-                              )}
+                              ))}
                             </div>
-                          </td>
+                          </td>}
                         </tr>
                       )
                     })}

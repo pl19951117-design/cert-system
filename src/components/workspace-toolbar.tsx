@@ -1,5 +1,7 @@
 'use client'
 
+import { useAccess } from '@/components/access-provider'
+
 import { useEffect, useSyncExternalStore, useTransition } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { ChevronDown, ChevronRight, PanelLeft, Search, Building2 } from 'lucide-react'
@@ -23,6 +25,7 @@ const getCollapsed = () => document.documentElement.dataset.sidebar === 'collaps
 const getServerCollapsed = () => false
 
 export function WorkspaceToolbar({ account, accounts }: { account: string; accounts: string[] }) {
+  const { can } = useAccess()
   const router = useRouter()
   const [switching, startTransition] = useTransition()
   useEffect(() => {
@@ -69,7 +72,7 @@ export function WorkspaceToolbar({ account, accounts }: { account: string; accou
       </div>
       <button type="button" className="toolbar-search" onClick={() => window.dispatchEvent(new Event(OPEN_PALETTE_EVENT))} aria-label="搜索人员或页面">
         <Search size={16} strokeWidth={1.7} aria-hidden="true" />
-        <span>搜索人员、证件编号或页面</span><kbd>Ctrl K</kbd>
+        <span>{can('personnel') ? '搜索人员、证件编号或页面' : '搜索页面'}</span><kbd>Ctrl K</kbd>
       </button>
       <WorkBell disabled={!account || switching} />
     </header>

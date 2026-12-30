@@ -212,10 +212,66 @@ try {
     const empty = await (await request('/api/work-items', { headers: { Cookie: adminCookie + '; cert-account=second' } })).json()
     for (const key of ['expired', 'urgent', 'warning', 'rectifications', 'hearings', 'openCases', 'unclassifiedHearings',
       'passedExams', 'education', 'transfers', 'overdueTransfers']) assert.equal(empty[key], 0, 'Cross-account task: ' + key)
+    const JSZip = createRequire(path.resolve('package.json'))('jszip')
+    const officeFile = async (name, part, xml) => {
+      const archive = new JSZip()
+      archive.file(part, xml)
+      const form = new FormData()
+      form.set('file', new Blob([await archive.generateAsync({ type: 'nodebuffer' })]), name)
+      form.set('folder', '项目部/月报')
+      return (await request('/api/shared-files', { method: 'POST', body: form })).json()
+    }
+    const docx = await officeFile('验收资料.docx', 'word/document.xml',
+      '<document><body><p><r><t>会议正文样本</t></r></p></body></document>')
+    const xlsx = await officeFile('统计清单.xlsx', 'xl/worksheets/sheet1.xml',
+      '<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>项目进度样本</t></is></c></row></sheetData></worksheet>')
+    const fileUrl = '/api/shared-files/' + docx.id
+    const rename = { ...json({ name: '更新版.docx' }), method: 'PUT' }
+    await request(fileUrl + '?revision=1', rename)
+    assert.equal((await fetch(base + fileUrl + '?revision=1', { ...rename, headers: { ...rename.headers, Cookie: cookie } })).status, 409)
+    const versions = await (await request(fileUrl + '/versions')).json()
+    assert.equal(versions[0].name, '验收资料.docx')
+    await request(fileUrl + '?revision=2', { ...json({ version: 1 }), method: 'PUT' })
+    await request(fileUrl + '?revision=3', { method: 'DELETE' })
+    assert.ok((await (await request('/api/shared-files?trash=1')).json()).some(row => row.id === docx.id))
+    await request(fileUrl + '?revision=4', { ...json({ restore: true }), method: 'PUT' })
+    const batchFiles = await request('/api/shared-files/archive', json({ ids: [docx.id, xlsx.id] }))
+    const bundleZip = await JSZip.loadAsync(await batchFiles.arrayBuffer(), { checkCRC32: true })
+    assert.equal(Object.values(bundleZip.files).filter(file => !file.dir).length, 2)
+    const policy = { accounts: ['smoke'], maskId: true, grants: {
+      personnel: ['view'], exams: [], safety: ['view','create'], legal: [], files: ['view'],
+    } }
+    const limited = await (await request('/api/admin/users', json({
+      username: 'project_limited', password: 'fixture3210', displayName: '项目专员', role: 'editor', accessPolicy: policy,
+    }))).json()
+    const signIn = await request('/api/auth/login', json({ username: 'project_limited', password: 'fixture3210' }))
+    const limitedToken = signIn.headers.get('set-cookie').split(';')[0]
+    const asLimited = (url, options = {}, company = 'smoke') => fetch(base + url, {
+      ...options, redirect: 'manual', headers: { ...options.headers, Cookie: limitedToken + '; cert-account=' + company },
+    })
+    assert.equal((await asLimited('/api/auth/presence', { method: 'POST' })).status, 204)
+    const online = await (await request('/api/admin/users')).json()
+    assert.equal(online.find(user => user.id === limited.id).online, true)
+    for (const url of ['/api/exams', '/api/legal-cases', '/api/personnel/roster', fileUrl]) {
+      assert.equal((await asLimited(url)).status, 403, 'Unexpected access to ' + url)
+    }
+    assert.equal((await asLimited('/api/personnel', {}, 'second')).status, 403)
+    assert.equal((await asLimited('/api/safety-inspections')).status, 200)
+    const tasks = await (await asLimited('/api/work-items')).json()
+    assert.deepEqual([tasks.openCases, tasks.hearings, tasks.education, tasks.passedExams], [0,0,0,0])
+    const dashboard = await (await asLimited('/')).text()
+    assert.ok(!dashboard.includes('年度法务案件') && dashboard.includes('年度检查项目'))
+    assert.equal((await asLimited('/api/personnel', json({ name: '无权限人员' }))).status, 403)
+    assert.equal((await asLimited('/api/shared-files/archive', json({ ids: [xlsx.id] }))).status, 403)
+    assert.equal((await asLimited(fileUrl + '?inline=1')).status, 200)
+    await request('/api/admin/users/' + limited.id, { ...json({ accessPolicy: { ...policy, accounts: [] },
+      revision: limited.revision }), method: 'PUT' })
+    assert.equal((await asLimited('/api/auth/me')).status, 401)
+    console.log('PASS: restricted companies, module grants, presence, session revocation, version history, recycle and archive')
     const electron = createRequire(import.meta.url)('electron')
     const layout = spawn(electron, ['--user-data-dir=' + path.join(temporary, 'layout-profile'), 'scripts/check-workspace-layout.cjs'], {
       env: { ...process.env, CERT_LAYOUT_SESSION: adminCookie.slice('cert-session='.length) },
-      timeout: 150000, stdio: 'inherit',
+      timeout: 210000, stdio: 'inherit',
     })
     const [code, signal] = await once(layout, 'exit')
     assert.equal(code, 0, 'Windows layout checks failed' + (signal ? ' (' + signal + ')' : ''))

@@ -10,6 +10,7 @@ import { BATCH_FIELDS, EMPLOYMENT_STATUSES, type BatchPatch, type BatchResult, t
 type Props = {
   ids: number[]
   canWrite: boolean
+  canExport: boolean
   options: DropdownOptions
   clear: () => void
   reload: () => void
@@ -20,7 +21,7 @@ const post = (path: string, data: unknown) => apiFetch('/api/personnel/' + path,
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
 })
 
-export function BatchActions({ ids, canWrite, options, clear, reload }: Props) {
+export function BatchActions({ ids, canWrite, canExport, options, clear, reload }: Props) {
   const [editing, setEditing] = useState(false)
   const [downloading, setDownloading] = useState(false)
 
@@ -43,9 +44,9 @@ export function BatchActions({ ids, canWrite, options, clear, reload }: Props) {
     <div className="people-toolbar people-selection">
       <strong aria-live="polite">已选 {ids.length} 人</strong>
       {canWrite && <button className="btn-primary" onClick={() => setEditing(true)}>批量修改</button>}
-      <button disabled={downloading} className="btn-secondary" onClick={download}>
+      {canExport && <button disabled={downloading} className="btn-secondary" onClick={download}>
         <Download size={15} aria-hidden />{downloading ? '打包中…' : '下载附件 ZIP'}
-      </button>
+      </button>}
       <button className="btn-secondary ml-auto" onClick={clear}>取消选择</button>
       {editing && canWrite && <BatchEditModal ids={ids} options={options} close={() => setEditing(false)} reload={reload} />}
     </div>
