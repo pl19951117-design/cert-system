@@ -135,11 +135,13 @@ export default function ExamsPage() {
   const [confirmDel, setConfirmDel] = useState<number | null>(null)
   const requested = useSearchParams().get('filter')
   const statusFilter = requested && (requested === PENDING_ADMIT || STATUS_OPTIONS.includes(requested)) ? requested : ''
-  function setStatusFilter(filter: string) {
-    replaceLedgerQuery({ filter })
-  }
   const [people, setPeople] = useState<PersonLite[]>([])
   const [admitting, setAdmitting] = useState<Exam | null>(null)
+
+  function setStatusFilter(filter: string) {
+    setConfirmDel(null)
+    replaceLedgerQuery({ filter })
+  }
 
   function load() {
     return getJSON<Exam[]>('/api/exams')
@@ -156,8 +158,9 @@ export default function ExamsPage() {
 
   useEffect(() => { load(); loadPeople() }, [])
 
-  const pendingAdmitCount = exams.filter(canAdmit).length
-  const filtered = statusFilter === PENDING_ADMIT ? exams.filter(canAdmit)
+  const pendingAdmissions = exams.filter(canAdmit)
+  const pendingAdmitCount = pendingAdmissions.length
+  const filtered = statusFilter === PENDING_ADMIT ? pendingAdmissions
     : statusFilter ? exams.filter(e => e.isPassed === statusFilter) : exams
 
   async function addExam(e: React.FormEvent) {
@@ -210,7 +213,9 @@ export default function ExamsPage() {
         <div className="flex-1">
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">考试报名</h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            共 {exams.length} 条记录{statusFilter && <> · {statusFilter} {filtered.length} 条</>}{pendingAdmitCount > 0 && <> · <span className="text-navy-700 font-semibold">{pendingAdmitCount} 人通过待准入</span></>}
+            共 {exams.length} 条记录
+            {statusFilter ? <> · {statusFilter} {filtered.length} 条</> :
+              pendingAdmitCount > 0 && <> · <span className="text-navy-700 font-semibold">{pendingAdmitCount} 人次通过待准入</span></>}
           </p>
         </div>
         <LedgerExcel kind="exams" rows={filtered} canWrite={canWrite} onChanged={() => void load()} />

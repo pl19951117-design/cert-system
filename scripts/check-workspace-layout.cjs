@@ -180,6 +180,16 @@ async function inspectTasks() {
       const rows = [...document.querySelectorAll('#main-content table tbody tr:not(.group-row)')]
       return rows.length === count && rows.some(row => row.textContent.includes(sample))
     }, 'unexpected records after following ' + key)
+    if (key === 'exam') {
+      const button = (selector, text) => [...document.querySelectorAll('#main-content ' + selector)]
+        .find(node => node.textContent.trim() === text)
+      await until(() => button('tbody button', '删除'), 'missing exam actions')
+      button('tbody button', '删除').click()
+      await until(() => button('tbody button', '取消'), 'missing inline confirmation')
+      button('.filter-bar button', '全部').click()
+      await until(() => document.querySelectorAll('#main-content tbody tr').length === 2 &&
+        !button('tbody button', '确认'), 'changing filters retained a pending delete')
+    }
   }
   return { visited: Object.keys(expected).length, links: Object.keys(expected).length, width: innerWidth, height: innerHeight, scale: devicePixelRatio, replyRows: 1 }
 }
